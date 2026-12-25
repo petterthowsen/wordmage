@@ -164,6 +164,8 @@ word = generator.generate  # "thrennorath", "thrasillath", etc.
 - **Complexity budget.** An open syllable is free, a single coda costs 1, onset and coda clusters cost `cluster_cost` and `complex_coda_cost`, and hiatus costs `hiatus_cost`. When the budget can't pay for any template, the cheapest ones are used.
 - **`starts_with` / `ends_with`.** Each vowel group in them counts as a syllable. Generated onsets and codas next to them are dropped or added so no new cluster or hiatus appears.
 - **`analysis_weight_factor`** runs from 0 (all phonemes equally likely) to 100 (only the analyzed frequencies). It also sets the strength of phoneme transitions and vowel harmony.
+- **Clusters** are picked by the weights of their phonemes. When every allowed cluster has a phoneme with weight 0, a single consonant is used.
+- **Doubling.** Analyzed gemination and lengthening patterns are ignored when the matching probability is explicitly set to 0.
 - **Vowels.** `IPA::Utils.is_vowel?` accepts long, nasal and diphthong symbols. Pass a language's own vowels to `Analyzer.new(map, vowels)` when it may use other symbols.
 
 ### IPA Phoneme System

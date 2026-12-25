@@ -122,20 +122,40 @@ module WordMage
       end
     end
 
-    # Picks an allowed cluster the phoneme set can form. Without a list of allowed
-    # clusters, combines different consonants freely.
+    # Picks an allowed cluster the phoneme set can form, by the weights of its phonemes.
+    # Without a list of allowed clusters, combines different consonants freely.
     private def pick_cluster(allowed : Array(String)?, size : Int32, phonemes : PhonemeSet, position : Symbol, romanizer : RomanizationMap?) : Array(String)
       consonants = phonemes.get_consonants(position)
 
       if allowed
         clusters = allowed.map { |cluster| parse_romanized_cluster(cluster, romanizer) }
         clusters.select!(&.all? { |phoneme| consonants.includes?(phoneme) })
-        return clusters.sample unless clusters.empty?
+        cluster = weighted_cluster(clusters, phonemes.symbol_weights)
+        return cluster if cluster
       elsif consonants.size >= size
-        return consonants.sample(size)
+        return Array.new(size) do
+          phonemes.weighted_sample(consonants).tap { |picked| consonants = consonants.reject(picked) }
+        end
       end
 
       [phonemes.sample_phoneme(:consonant, position)]
+    end
+
+    # Weighs each cluster by the geometric mean of its phonemes' weights, so long clusters
+    # aren't penalised. Returns nil when every cluster has a phoneme with weight 0.
+    private def weighted_cluster(clusters : Array(Array(String)), weights : Hash(String, Float32)) : Array(String)?
+      return nil if clusters.empty?
+      return clusters.sample if weights.empty?
+
+      cluster_weights = clusters.map do |cluster|
+        cluster.product { |phoneme| (weights[phoneme]? || 1.0_f32).to_f64 } ** (1.0 / cluster.size)
+      end
+      target = Random.rand * cluster_weights.sum
+      clusters.each_with_index do |cluster, i|
+        target -= cluster_weights[i]
+        return cluster if target < 0
+      end
+      nil
     end
 
     # Adds the phoneme for one pattern symbol, or two when a vowel gets a hiatus

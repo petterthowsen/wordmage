@@ -407,7 +407,8 @@ module WordMage
       end
     end
 
-    private def weighted_sample(candidates : Array(String)) : String
+    # Picks one of the candidates by weight. Evenly when none of them has a weight above 0.
+    def weighted_sample(candidates : Array(String)) : String
       # Get phoneme instances for candidates to check weights
       candidate_phonemes = candidates.map { |symbol| find_phoneme_by_symbol(symbol) }.compact
       

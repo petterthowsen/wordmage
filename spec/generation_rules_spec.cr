@@ -69,6 +69,18 @@ describe "generation rules" do
     end
   end
 
+  describe "sequential mode" do
+    it "handles long words" do
+      generated = words(builder(%w(CV), 9..9).sequential_mode, 20)
+      generated.uniq.size.should eq(20)
+      generated.each(&.size.should eq(18))
+    end
+
+    it "stops when all combinations are used up" do
+      words(builder(%w(CV), 1..1, %w(p t), %w(a i)).sequential_mode, 5).should eq(["pa", "pi", "ta", "ti", ""])
+    end
+  end
+
   describe "required sequences" do
     [
       { %w(CV CVC), 1..1, "ka", nil},
@@ -123,6 +135,28 @@ describe "generation rules" do
 
       foreign.each_cons_pair { |low, high| high.should be < low }
       foreign.last.should eq(0)
+    end
+
+    it "only uses the analyzed words' consonants in clusters at full similarity" do
+      map = (CONSONANTS + VOWELS).to_h { |p| {p, p} }
+      analysis = Analyzer.new(RomanizationMap.new(map)).analyze(%w(trata pratak tapra kapat))
+      [["tr", "pr", "gl", "sm"], nil].each do |clusters|
+        template = SyllableTemplate.new("CCV", allowed_clusters: clusters)
+        generator = builder(%w(CV), 2..2).with_syllable_templates([template]).with_romanization(map)
+          .with_analysis(analysis, analysis_weight_factor: 100.0_f32).with_syllable_count(SyllableCountSpec.exact(2))
+        words(generator).each(&.should_not(match(/[bdgmnsl]/)))
+      end
+    end
+
+    it "adds no doubles from the analyzed words when doubling is off" do
+      map = (CONSONANTS + VOWELS).to_h { |p| {p, p} }
+      analysis = Analyzer.new(RomanizationMap.new(map)).analyze(%w(katta takka patta kappa))
+      template = SyllableTemplate.new("CV", gemination_probability: 0.5_f32)
+      generator = builder(%w(CV), 3..3).with_syllable_templates([template]).with_romanization(map)
+        .with_analysis(analysis, analysis_weight_factor: 100.0_f32)
+
+      share(words(generator)) { |w| w.matches?(/([ptk])\1/) }.should be > 0
+      share(words(generator.with_gemination_probability(0.0_f32))) { |w| w.matches?(/([ptk])\1/) }.should eq(0)
     end
 
     it "applies vowel harmony" do

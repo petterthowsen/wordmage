@@ -398,6 +398,12 @@ module WordMage
       self
     end
 
+    # Analyzed doubling patterns, unless doubling was explicitly turned off
+    private def enabled_patterns(patterns : Hash(String, Float32)?, probability : Float32?) : Hash(String, Float32)
+      return Hash(String, Float32).new if patterns.nil? || probability == 0.0_f32
+      patterns
+    end
+
     # Blends an even distribution with the analyzed frequencies, separately for
     # consonants and vowels so their weights are comparable.
     private def apply_frequency_weights(frequencies : Hash(String, Float32), similarity : Float32) : Nil
@@ -835,8 +841,8 @@ module WordMage
         phoneme_transitions: @phoneme_transitions || Hash(String, Hash(String, Float32)).new,
         transition_weight_factor: @transition_weight_factor || 1.0_f32,
         positional_frequencies: @positional_frequencies || Hash(String, Hash(String, Float32)).new,
-        gemination_patterns: @gemination_patterns || Hash(String, Float32).new,
-        vowel_lengthening_patterns: @vowel_lengthening_patterns || Hash(String, Float32).new,
+        gemination_patterns: enabled_patterns(@gemination_patterns, @gemination_probability),
+        vowel_lengthening_patterns: enabled_patterns(@vowel_lengthening_patterns, @vowel_lengthening_probability),
         cluster_cost: @cluster_cost || 3.0_f32,
         hiatus_cost: @hiatus_cost || 2.0_f32,
         complex_coda_cost: @complex_coda_cost || 2.0_f32,

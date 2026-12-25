@@ -894,11 +894,6 @@ module WordMage
       return "" if consonants.empty? || vowels.empty?
 
       syllable_count = @word_spec.syllable_count.min
-      
-      # Calculate total combinations
-      total_combinations = (consonants.size * vowels.size) ** syllable_count
-      
-      return "" if combination_index >= total_combinations
 
       # Convert combination index to phonemes
       phonemes = [] of String
@@ -913,6 +908,8 @@ module WordMage
         phonemes << consonants[cons_index]
         phonemes << vowels[vowel_index]
       end
+
+      return "" if temp_index > 0 # All combinations are used up
 
       @romanizer.romanize(phonemes)
     end
