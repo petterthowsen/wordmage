@@ -7,7 +7,12 @@ module WordMage::IPA
 
     class Utils
         def self.is_vowel?(phoneme : String) : Bool
-            BasicPhonemes.any? { |p| p.symbol == phoneme && p.category == Category::VOWEL }
+            return true if VowelSymbols.includes?(phoneme)
+            return false if phoneme.empty? || phoneme.ascii_only? && phoneme.size == 1
+
+            # Long, nasal and other modified vowels, and diphthongs: "aː", "ã", "ai"
+            letters = phoneme.unicode_normalize(:nfd).chars.reject { |c| c.mark? || LengthAndModifiers.includes?(c) }
+            !letters.empty? && letters.all? { |c| VowelSymbols.includes?(c.to_s) }
         end
 
         ## Finds a phoneme by its symbol in the BasicPhonemes collection
@@ -196,5 +201,10 @@ module WordMage::IPA
         Consonant.new("ʈ͡ʂ", "tʂ", :Plosive, :Retroflex, voiced: false, affricate: true),
         Consonant.new("ɖ͡ʐ", "dʐ", :Plosive, :Retroflex, voiced: true, affricate: true)
     ]
+
+    VowelSymbols = BasicPhonemes.select(&.category.vowel?).map(&.symbol).to_set
+
+    # Letters that modify a vowel without changing that it is one
+    LengthAndModifiers = Set{'ː', 'ˑ', '˞', 'ʰ', 'ʱ', 'ʷ', 'ʲ', 'ˠ', 'ˤ', 'ⁿ'}
 
 end

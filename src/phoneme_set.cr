@@ -270,7 +270,9 @@ module WordMage
     # ## Note
     # First checks the local vowels set, then falls back to IPA classification for broader coverage
     def is_vowel?(phoneme : String) : Bool
-      @vowels.any?(&.symbol.== phoneme) || IPA::Utils.is_vowel?(phoneme)
+      return true if @vowels.any?(&.symbol.== phoneme)
+      return false if @consonants.any?(&.symbol.== phoneme)
+      IPA::Utils.is_vowel?(phoneme)
     end
 
     # Checks if a custom group symbol should be treated as vowel-like for hiatus generation.
@@ -416,6 +418,7 @@ module WordMage
       end
 
       total_weight = weighted_candidates.sum { |p| @weights[p] }
+      return candidates.sample if total_weight <= 0
       target = Random.rand * total_weight
       current_weight = 0.0_f32
 

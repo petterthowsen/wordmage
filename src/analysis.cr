@@ -312,16 +312,20 @@ module WordMage
     # VowelHarmony instance configured from analysis
     def generate_vowel_harmony(strength : Float32 = 0.7_f32, threshold : Float32 = 0.1_f32) : VowelHarmony
       harmony_rules = Hash(String, Hash(String, Float32)).new
-      
+      vowels = (@vowel_transitions.keys + @vowel_transitions.values.flat_map(&.keys)).uniq
+
       @vowel_transitions.each do |from_vowel, transitions|
-        # Only include transitions above threshold
-        significant_transitions = transitions.select { |_, freq| freq >= threshold }
-        
-        if !significant_transitions.empty?
-          harmony_rules[from_vowel] = significant_transitions
+        strongest = transitions.values.max? || 0.0_f32
+        next if strongest < threshold || strongest <= 0
+
+        # Preferences are relative to the most common follower, and rare ones are
+        # listed as 0: a missing rule would mean "neutral", not "avoided".
+        harmony_rules[from_vowel] = vowels.to_h do |vowel|
+          frequency = transitions[vowel]? || 0.0_f32
+          {vowel, frequency >= threshold ? frequency / strongest : 0.0_f32}
         end
       end
-      
+
       VowelHarmony.new(harmony_rules, strength)
     end
 

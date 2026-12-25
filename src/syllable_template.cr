@@ -83,41 +83,7 @@ module WordMage
       syllable = [] of String
 
       begin
-        @pattern.each_char do |symbol|
-          case symbol
-          when 'C'
-            syllable << phonemes.sample_phoneme(:consonant, position)
-          when 'V'
-            if allows_hiatus? && Random.rand < @hiatus_probability
-              first_vowel = phonemes.sample_phoneme(:vowel, position)
-              syllable << first_vowel
-              # Generate a different vowel for hiatus
-              second_vowel = generate_different_vowel(phonemes, first_vowel, position)
-              syllable << second_vowel
-            else
-              syllable << phonemes.sample_phoneme(:vowel, position)
-            end
-          else
-            # Handle custom symbols - cache the result of has_custom_group? to avoid repeated calls
-            has_custom_group = phonemes.has_custom_group?(symbol)
-            if has_custom_group
-              # Cache the result of is_vowel_like_group? to avoid repeated calls
-              is_vowel_like = allows_hiatus? && phonemes.is_vowel_like_group?(symbol)
-              if is_vowel_like && Random.rand < @hiatus_probability
-                # Generate hiatus for vowel-like custom groups
-                first_phoneme = phonemes.sample_phoneme(symbol, position)
-                syllable << first_phoneme
-                # Generate a different phoneme for hiatus
-                second_phoneme = generate_different_custom_phoneme(phonemes, symbol, first_phoneme, position)
-                syllable << second_phoneme
-              else
-                syllable << phonemes.sample_phoneme(symbol, position)
-              end
-            else
-              raise "Unknown pattern symbol '#{symbol}'"
-            end
-          end
-        end
+        @pattern.each_char { |symbol| append_symbol(syllable, symbol, phonemes, position) }
       rescue ex : Exception
         # If pattern symbol is unknown, re-raise immediately (don't retry)
         if ex.message && ex.message.not_nil!.includes?("Unknown pattern symbol")
@@ -134,107 +100,66 @@ module WordMage
       end
     end
 
-    # Generates syllable using allowed clusters
+    # Generates a syllable whose pattern starts and/or ends with a consonant cluster.
+    # A cluster with no usable definition is reduced to a single consonant.
     private def generate_with_clusters(phonemes : PhonemeSet, position : Symbol, romanizer : RomanizationMap? = nil, retry_count : Int32 = 0) : Array(String)
-      # Prevent infinite recursion by limiting retry attempts
-      max_retries = 10
-      if retry_count >= max_retries
-        # Fall back to a simplified pattern after too many retries
-        return generate_fallback(phonemes, position)
-      end
-      available_consonants = phonemes.get_consonants(position).to_set
+      onset_size = @pattern.starts_with?("CC") ? @pattern.each_char.take_while(&.==('C')).size : 0
+      body = @pattern[onset_size..]
+      coda_size = body.ends_with?("CC") ? body.reverse.each_char.take_while(&.==('C')).size : 0
+      body = body[0, body.size - coda_size]
+
+      return generate_fallback(phonemes, position) if retry_count >= 10 || body.includes?("CC")
+
       syllable = [] of String
-      
-      # Handle onset consonants first
-      if @pattern.starts_with?("CC")
-        # Onset cluster required
-        if onset_clusters = @allowed_clusters
-          valid_onset_clusters = onset_clusters.select do |cluster|
-            parse_romanized_cluster(cluster, romanizer).all? { |phoneme| available_consonants.includes?(phoneme) }
-          end
-          
-          if valid_onset_clusters.empty?
-            return generate_fallback(phonemes, position)
-          end
-          
-          # Add onset cluster
-          chosen_cluster = valid_onset_clusters.sample
-          syllable.concat(parse_romanized_cluster(chosen_cluster, romanizer))
-        else
-          # Generate automatic clusters from available consonants
-          consonants_array = available_consonants.to_a
-          if consonants_array.size >= 2
-            # Generate two different consonants
-            first_consonant = consonants_array.sample
-            remaining_consonants = consonants_array.reject { |c| c == first_consonant }
-            second_consonant = remaining_consonants.empty? ? consonants_array.sample : remaining_consonants.sample
-            syllable << first_consonant
-            syllable << second_consonant
-          else
-            return generate_fallback(phonemes, position)
-          end
-        end
-      elsif @pattern.starts_with?("C")
-        # Single onset consonant
-        syllable << phonemes.sample_phoneme(:consonant, position)
-      end
+      syllable.concat(pick_cluster(@allowed_clusters, onset_size, phonemes, position, romanizer)) if onset_size > 0
+      body.each_char { |symbol| append_symbol(syllable, symbol, phonemes, position) }
+      syllable.concat(pick_cluster(@allowed_coda_clusters, coda_size, phonemes, position, romanizer)) if coda_size > 0
 
-      # Add vowels
-      vowel_count = @pattern.count('V')
-      vowel_count.times do
-        if allows_hiatus? && Random.rand < @hiatus_probability
-          first_vowel = phonemes.sample_phoneme(:vowel, position)
-          syllable << first_vowel
-          second_vowel = generate_different_vowel(phonemes, first_vowel, position)
-          syllable << second_vowel
-        else
-          syllable << phonemes.sample_phoneme(:vowel, position)
-        end
-      end
-
-      # Handle coda consonants
-      if @pattern.ends_with?("CC")
-        # Coda cluster required
-        if coda_clusters = @allowed_coda_clusters
-          valid_coda_clusters = coda_clusters.select do |cluster|
-            parse_romanized_cluster(cluster, romanizer).all? { |phoneme| available_consonants.includes?(phoneme) }
-          end
-          
-          if !valid_coda_clusters.empty?
-            chosen_coda_cluster = valid_coda_clusters.sample
-            syllable.concat(parse_romanized_cluster(chosen_coda_cluster, romanizer))
-          else
-            # No valid coda clusters available - fall back
-            return generate_fallback(phonemes, position)
-          end
-        else
-          # Generate automatic coda clusters from available consonants
-          consonants_array = available_consonants.to_a
-          if consonants_array.size >= 2
-            # Generate two different consonants
-            first_consonant = consonants_array.sample
-            remaining_consonants = consonants_array.reject { |c| c == first_consonant }
-            second_consonant = remaining_consonants.empty? ? consonants_array.sample : remaining_consonants.sample
-            syllable << first_consonant
-            syllable << second_consonant
-          else
-            return generate_fallback(phonemes, position)
-          end
-        end
-      elsif @pattern.ends_with?("C") && !@pattern.starts_with?("C")
-        # Single coda consonant (for patterns like VC)
-        syllable << phonemes.sample_phoneme(:consonant, position)
-      elsif @pattern.count('C') > syllable.count { |p| !phonemes.is_vowel?(p) }
-        # Still missing consonants - something went wrong, fall back
-        return generate_fallback(phonemes, position)
-      end
-
-      # Retry if constraints violated
       if validate(syllable)
         syllable
       else
         generate_with_clusters(phonemes, position, romanizer, retry_count + 1)
       end
+    end
+
+    # Picks an allowed cluster the phoneme set can form. Without a list of allowed
+    # clusters, combines different consonants freely.
+    private def pick_cluster(allowed : Array(String)?, size : Int32, phonemes : PhonemeSet, position : Symbol, romanizer : RomanizationMap?) : Array(String)
+      consonants = phonemes.get_consonants(position)
+
+      if allowed
+        clusters = allowed.map { |cluster| parse_romanized_cluster(cluster, romanizer) }
+        clusters.select!(&.all? { |phoneme| consonants.includes?(phoneme) })
+        return clusters.sample unless clusters.empty?
+      elsif consonants.size >= size
+        return consonants.sample(size)
+      end
+
+      [phonemes.sample_phoneme(:consonant, position)]
+    end
+
+    # Adds the phoneme for one pattern symbol, or two when a vowel gets a hiatus
+    private def append_symbol(syllable : Array(String), symbol : Char, phonemes : PhonemeSet, position : Symbol) : Nil
+      case symbol
+      when 'C'
+        syllable << phonemes.sample_phoneme(:consonant, position)
+      when 'V'
+        vowel = phonemes.sample_phoneme(:vowel, position)
+        syllable << vowel
+        syllable << generate_different_vowel(phonemes, vowel, position) if hiatus?
+      else
+        raise "Unknown pattern symbol '#{symbol}'" unless phonemes.has_custom_group?(symbol)
+
+        phoneme = phonemes.sample_phoneme(symbol, position)
+        syllable << phoneme
+        if phonemes.is_vowel_like_group?(symbol) && hiatus?
+          syllable << generate_different_custom_phoneme(phonemes, symbol, phoneme, position)
+        end
+      end
+    end
+
+    private def hiatus? : Bool
+      allows_hiatus? && Random.rand < @hiatus_probability
     end
 
     # Fallback to simpler pattern when clusters don't work
@@ -362,6 +287,7 @@ module WordMage
       end
 
       total_weight = weighted_candidates.sum { |c| symbol_weights[c] }
+      return candidates.sample if total_weight <= 0
       target = Random.rand * total_weight
       current_weight = 0.0_f32
 
@@ -453,7 +379,7 @@ module WordMage
     # Delegates to PhonemeSet for accurate vowel detection including custom groups
     private def is_vowel?(phoneme : String, phoneme_set : PhonemeSet? = nil) : Bool
       # If phoneme_set is provided, use its knowledge of vowels
-      phoneme_set.is_vowel? phoneme if phoneme_set
+      return phoneme_set.is_vowel?(phoneme) if phoneme_set
 
       IPA::Utils.is_vowel? phoneme
     end

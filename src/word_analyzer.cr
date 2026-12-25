@@ -28,7 +28,7 @@ module WordMage
     #
     # ## Parameters
     # - `romanization_map`: RomanizationMap for converting romanized text to phonemes
-    def initialize(@romanization_map : RomanizationMap)
+    def initialize(@romanization_map : RomanizationMap, @vowels : Array(String)? = nil)
       @reverse_romanization = create_reverse_mapping(@romanization_map.mappings)
       @vowel_phonemes = Set(String).new
       @consonant_phonemes = Set(String).new
@@ -449,28 +449,24 @@ module WordMage
 
     # Classifies phonemes into vowels and consonants based on known patterns.
     private def classify_phonemes
-      # Common vowel phonemes
-      vowels = ["a", "e", "i", "o", "u", "y", "ɑ", "ɛ", "ɪ", "ɔ", "ʊ", "ə", "æ", "ʌ", "ɒ"]
-      
       @romanization_map.mappings.each do |phoneme, romanization|
-        if vowels.includes?(phoneme) || vowels.includes?(romanization)
-          @vowel_phonemes.add(phoneme)
+        if vowels = @vowels
+          is_vowel = vowels.includes?(phoneme)
         else
-          @consonant_phonemes.add(phoneme)
+          # The spelling only decides for symbols that aren't IPA: /j/ written "y" is a consonant
+          is_vowel = IPA::Utils.is_vowel?(phoneme) ||
+                     (IPA::Utils.find_phoneme(phoneme).nil? && IPA::Utils.is_vowel?(romanization))
         end
+
+        (is_vowel ? @vowel_phonemes : @consonant_phonemes).add(phoneme)
       end
     end
 
-    # Checks if a phoneme is a vowel.
-    #
-    # ## Parameters
-    # - `phoneme`: The phoneme to check
-    #
-    # ## Returns
-    # `true` if the phoneme is a vowel, `false` otherwise
-    private def is_vowel?(phoneme : String) : Bool
-      @vowel_phonemes.includes?(phoneme) || 
-      ["a", "e", "i", "o", "u", "y", "ɑ", "ɛ", "ɪ", "ɔ", "ʊ", "ə", "æ", "ʌ", "ɒ"].includes?(phoneme)
+    # Checks if a phoneme is a vowel in the analyzed language
+    def is_vowel?(phoneme : String) : Bool
+      return true if @vowel_phonemes.includes?(phoneme)
+      return false if @consonant_phonemes.includes?(phoneme)
+      @vowels.try(&.includes?(phoneme)) || IPA::Utils.is_vowel?(phoneme)
     end
 
     # Checks if a phoneme is a consonant.

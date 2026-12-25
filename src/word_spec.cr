@@ -236,13 +236,13 @@ module WordMage
     #
     # ## Returns
     # `true` if word passes all constraints, `false` otherwise
-    def validate_word(phonemes : Array(String), romanizer : RomanizationMap? = nil) : Bool
+    def validate_word(phonemes : Array(String), romanizer : RomanizationMap? = nil, phoneme_set : PhonemeSet? = nil) : Bool
       sequence = phonemes.join
       return false unless @word_constraints.none? { |pattern| sequence.matches?(Regex.new(pattern)) }
       
       # Check thematic vowel constraint
       if thematic = @thematic_vowel
-        return false unless validate_thematic_vowel(phonemes, thematic, romanizer)
+        return false unless validate_thematic_vowel(phonemes, thematic, romanizer, phoneme_set)
       end
       
       # Check starts_with constraint
@@ -267,23 +267,13 @@ module WordMage
     #
     # ## Returns
     # `true` if the last vowel matches the thematic vowel, `false` otherwise
-    private def validate_thematic_vowel(phonemes : Array(String), thematic_vowel : String, romanizer : RomanizationMap?) : Bool
+    private def validate_thematic_vowel(phonemes : Array(String), thematic_vowel : String, romanizer : RomanizationMap?, phoneme_set : PhonemeSet?) : Bool
       return false unless romanizer
-      
-      # Convert to romanized text
-      romanized_word = romanizer.romanize(phonemes)
-      
-      # Search backwards for the last vowel in romanized text
-      # Use simple character-by-character approach since thematic vowel should be single character
-      romanized_word.chars.reverse.each do |char|
-        char_str = char.to_s
-        if IPA::Utils.is_vowel?(char_str)
-          return char_str == thematic_vowel
-        end
+
+      last_vowel = phonemes.reverse.find do |phoneme|
+        phoneme_set ? phoneme_set.is_vowel?(phoneme) : IPA::Utils.is_vowel?(phoneme)
       end
-      
-      # No vowels found - can't satisfy thematic vowel constraint
-      false
+      !last_vowel.nil? && romanizer.romanize([last_vowel]) == thematic_vowel
     end
 
     # Validates that the word starts with the required sequence.
@@ -298,14 +288,12 @@ module WordMage
     private def validate_starts_with(phonemes : Array(String), prefix : String, romanizer : RomanizationMap) : Bool
       # Convert romanized prefix to phonemes using the same logic as get_required_prefix
       prefix_phonemes = convert_romanization_to_phonemes(prefix, romanizer)
-      Log.for("WordMage::WordSpec").info { "[WordSpec] validate_starts_with: romanized_prefix=#{prefix.inspect} prefix_phonemes=#{prefix_phonemes.inspect} word_phonemes[0..#{prefix_phonemes.size}]=#{phonemes[0, prefix_phonemes.size]?.inspect}" }
 
       # Check if word starts with the required sequence
       return false if phonemes.size < prefix_phonemes.size
 
       (0...prefix_phonemes.size).each do |i|
         if phonemes[i] != prefix_phonemes[i]
-          Log.for("WordMage::WordSpec").info { "[WordSpec] validate_starts_with FAIL at index #{i}: word[#{i}]=#{phonemes[i].inspect} != prefix[#{i}]=#{prefix_phonemes[i].inspect}" }
           return false
         end
       end

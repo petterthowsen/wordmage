@@ -339,6 +339,8 @@ module WordMage
     # ## Parameters
     # - `analysis`: Analysis instance containing language patterns
     # - `vowel_harmony`: Whether to apply vowel harmony (default: true)
+    # - `analysis_weight_factor`: How closely to follow the analysis, from 0 (every
+    #   phoneme equally likely) to 100 (only the analyzed frequencies)
     #
     # ## Returns
     # Self for method chaining
@@ -347,15 +349,9 @@ module WordMage
     # This method applies phoneme weights, syllable patterns, complexity budget,
     # vowel harmony, and other settings derived from the analysis.
     def with_analysis(analysis : Analysis, vowel_harmony : Bool = true, analysis_weight_factor : Float32 = 20.0_f32)
-      # Apply phoneme weights from frequency analysis
-      analysis.phoneme_frequencies.each do |phoneme, frequency|
-        # Convert frequency to weight (scale up for more impact)
-        weight = frequency * analysis_weight_factor
-        if @phoneme_set
-          @phoneme_set.not_nil!.add_weight(phoneme, weight)
-        end
-      end
-      
+      similarity = (analysis_weight_factor / 100.0_f32).clamp(0.0_f32, 1.0_f32)
+      apply_frequency_weights(analysis.phoneme_frequencies, similarity)
+
       # Apply complexity budget from analysis
       @complexity_budget = analysis.recommended_budget
       
@@ -374,14 +370,14 @@ module WordMage
       
       # Apply vowel harmony if requested and available
       if vowel_harmony && !analysis.vowel_transitions.empty?
-        # Use moderate strength by default, can be overridden later
-        @vowel_harmony = analysis.generate_vowel_harmony(strength: 0.6_f32, threshold: 0.15_f32)
+        # Can be overridden later with with_vowel_harmony_strength
+        @vowel_harmony = analysis.generate_vowel_harmony(strength: similarity, threshold: 0.15_f32)
       end
       
       # Apply phoneme transitions for contextual generation
       if !analysis.phoneme_transitions.empty?
         @phoneme_transitions = analysis.phoneme_transitions
-        @transition_weight_factor = analysis_weight_factor * 1.0_f32  # Scale down for transitions
+        @transition_weight_factor = similarity
       end
       
       # Apply positional frequencies for word-initial selection
@@ -400,6 +396,23 @@ module WordMage
       end
       
       self
+    end
+
+    # Blends an even distribution with the analyzed frequencies, separately for
+    # consonants and vowels so their weights are comparable.
+    private def apply_frequency_weights(frequencies : Hash(String, Float32), similarity : Float32) : Nil
+      return unless phoneme_set = @phoneme_set
+
+      phonemes = phoneme_set.consonants.to_a + phoneme_set.vowels.to_a + phoneme_set.custom_groups.values.flat_map(&.to_a)
+      phonemes.uniq(&.symbol).group_by { |p| phoneme_set.is_vowel?(p.symbol) }.each_value do |group|
+        total = group.sum { |p| frequencies[p.symbol]? || 0.0_f32 }
+        next if total <= 0
+
+        group.each do |phoneme|
+          analyzed = (frequencies[phoneme.symbol]? || 0.0_f32) / total
+          phoneme_set.add_weight(phoneme, (1.0_f32 - similarity) / group.size + similarity * analyzed)
+        end
+      end
     end
 
     # Convenience method to analyze words and apply the results.

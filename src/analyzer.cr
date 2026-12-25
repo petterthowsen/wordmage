@@ -38,8 +38,8 @@ module WordMage
     #
     # ## Parameters
     # - `romanization_map`: RomanizationMap for converting romanized text to phonemes
-    def initialize(@romanization_map : RomanizationMap)
-      @word_analyzer = WordAnalyzer.new(@romanization_map)
+    def initialize(@romanization_map : RomanizationMap, vowels : Array(String)? = nil)
+      @word_analyzer = WordAnalyzer.new(@romanization_map, vowels)
       @syllable_templates = nil
     end
 
@@ -517,7 +517,7 @@ module WordMage
       transition_totals = Hash(String, Int32).new(0)
       
       word_analyses.each do |analysis|
-        vowels = analysis.phonemes.select { |p| is_vowel?(p) }
+        vowels = analysis.phonemes.select { |p| @word_analyzer.is_vowel?(p) }
         
         # Track transitions between adjacent vowels
         (0...vowels.size-1).each do |i|
@@ -542,17 +542,6 @@ module WordMage
       end
       
       transitions
-    end
-
-    # Checks if a phoneme is a vowel (helper method).
-    #
-    # ## Parameters
-    # - `phoneme`: The phoneme to check
-    #
-    # ## Returns
-    # `true` if the phoneme is a vowel, `false` otherwise
-    private def is_vowel?(phoneme : String) : Bool
-      ["a", "e", "i", "o", "u", "y", "ɑ", "ɛ", "ɪ", "ɔ", "ʊ", "ə", "æ", "ʌ", "ɒ"].includes?(phoneme)
     end
 
     # Calculates the dominant syllable patterns.
