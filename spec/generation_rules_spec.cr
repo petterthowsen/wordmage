@@ -233,6 +233,52 @@ describe "generation rules" do
     end
   end
 
+  # Without a romanization map, words are written in the symbols themselves
+  describe "doubling and long sounds" do
+    it "never lengthens a long vowel, but always the short ones" do
+      generated = words(builder(%w(CV), 3..3, vowels: %w(a aː eˑ ãː aːi)).enable_vowel_lengthening, 1000)
+      generated.each(&.should_not(match(/(aː|eˑ|ãː|aːi)\1/)))
+      # Every short /a/ is doubled, except at the end of the word
+      generated.each(&.should_not(match(/(?<!a)a(?![aː]|\z)/)))
+      generated.count(&.includes?("aa")).should be > 0
+    end
+
+    it "never geminates a long consonant, but always the short ones" do
+      generated = words(builder(%w(CV), 3..3, consonants: %w(t tː nˑ t͡sː)).enable_gemination, 1000)
+      generated.each(&.should_not(match(/(tː|nˑ|t͡sː)\1/)))
+      # Every short /t/ between vowels is doubled
+      generated.each(&.should_not(match(/[aeiou]t[aeiou]/)))
+      generated.count(&.includes?("tt")).should be > 0
+    end
+
+    it "doesn't double a short sound next to its long form" do
+      hiatus = [SyllableTemplate.new("CV", hiatus_probability: 1.0)]
+      generated = words(builder(%w(CV), 2..2, vowels: %w(a aː)).with_syllable_templates(hiatus).enable_vowel_lengthening)
+      generated.each(&.should_not(match(/aaaː|aːaa/)))
+      generated.count(&.includes?("aaː")).should be > 0
+      generated.count(&.matches?(/aːa(?!ː)/)).should be > 0
+
+      generated = words(builder(%w(CVC), 2..2, consonants: %w(t tː)).enable_gemination)
+      generated.each(&.should_not(contain("tttː")))
+      generated.count(&.includes?("ttː")).should be > 0
+    end
+
+    it "ignores long doubles in analyzed words" do
+      map = %w(k t tː a aː).to_h { |p| {p, p} }
+      analysis = Analyzer.new(RomanizationMap.new(map)).analyze(%w(kaːaːta katːtːa taːaːka))
+      analysis.vowel_lengthening_patterns.has_key?("aːaː").should be_true
+      analysis.gemination_patterns.has_key?("tːtː").should be_true
+
+      words(builder(%w(CV), 3..3, %w(k t tː), %w(a aː)).with_romanization(map).with_analysis(analysis)
+        .with_gemination_probability(0.1).with_vowel_lengthening_probability(0.1), 1000)
+        .each(&.should_not(match(/(aː|tː)\1/)))
+    end
+
+    it "still doubles diphthongs" do
+      words(builder(%w(CV), 2..2, vowels: %w(ai)).enable_vowel_lengthening).each(&.should(contain("aiai")))
+    end
+  end
+
   describe "sequential mode" do
     it "handles long words" do
       generated = words(builder(%w(CV), 9..9).sequential_mode, 20)

@@ -13,6 +13,6 @@ require "./vowel_harmony"
 require "./IPA/ipa"
 
 module WordMage
-  VERSION = "0.11.0"
+  VERSION = "0.11.1"
   Log = ::Log.for(self)
 end

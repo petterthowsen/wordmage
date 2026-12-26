@@ -40,6 +40,9 @@ module WordMage
     # Complexity cost of closing a syllable with a single consonant
     SIMPLE_CODA_COST = 1.0_f32
 
+    # Long and half-long. A sound with either already has its length, so it is never doubled.
+    LENGTH_MARKS = {'ː', 'ˑ'}
+
     property phoneme_set : PhonemeSet
     property word_spec : WordSpec
     property romanizer : RomanizationMap
@@ -457,25 +460,40 @@ module WordMage
       Math.min(general * (own || 1.0_f32) + boost, 1.0_f32)
     end
 
-    # Vowels can be lengthened anywhere but at the end of the word, unless already doubled
+    # Vowels can be lengthened anywhere but at the end of the word, unless already long or doubled
     private def can_lengthen_at_position?(phonemes : Array(String), position : Int32) : Bool
       phoneme = phonemes[position]
       position < phonemes.size - 1 &&
         @phoneme_set.is_vowel?(phoneme) &&
-        (position == 0 || phonemes[position - 1] != phoneme) &&
-        phonemes[position + 1] != phoneme
+        !long?(phoneme) &&
+        (position == 0 || !same_but_length?(phonemes[position - 1], phoneme)) &&
+        !same_but_length?(phonemes[position + 1], phoneme)
+    end
+
+    # Whether a sound has a length mark. Read from the symbol, since `IPA::Vowel#lengthened`
+    # isn't set for symbols given as text, and consonants don't have it.
+    private def long?(phoneme : String) : Bool
+      phoneme.each_char.any? { |c| LENGTH_MARKS.includes?(c) }
+    end
+
+    # Whether two sounds are equal, or the short and long form of one sound: /a/ and /aː/
+    private def same_but_length?(a : String, b : String) : Bool
+      a == b || a.delete { |c| LENGTH_MARKS.includes?(c) } == b.delete { |c| LENGTH_MARKS.includes?(c) }
     end
 
     # Checks if a consonant can be geminated at the given position.
     # Gemination should only occur:
     # - After a vowel (intervocalic position)
     # - Not at word boundaries
-    # - Not when already doubled
+    # - Not when already long or doubled
     private def can_geminate_at_position?(phonemes : Array(String), position : Int32) : Bool
       current_phoneme = phonemes[position]
       
       # Must be a consonant
       return false if @phoneme_set.is_vowel?(current_phoneme)
+
+      # Must not be long already
+      return false if long?(current_phoneme)
       
       # Must not be at the end of the word
       return false if position >= phonemes.size - 1
@@ -487,8 +505,8 @@ module WordMage
       previous_phoneme = phonemes[position - 1]
       return false unless @phoneme_set.is_vowel?(previous_phoneme)
       
-      # Must not already be doubled - check if next phoneme is the same
-      return false if phonemes[position + 1] == current_phoneme  # Next is same (avoid triple)
+      # Must not already be doubled - check if next phoneme is the same, or its long form
+      return false if same_but_length?(phonemes[position + 1], current_phoneme)  # Next is same (avoid triple)
       
       # Check if we're already in a gemination sequence (look ahead for existing doubles)
       if position + 2 < phonemes.size && phonemes[position + 1] == phonemes[position + 2]

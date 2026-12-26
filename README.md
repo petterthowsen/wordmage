@@ -63,6 +63,8 @@ generator = WordMage::GeneratorBuilder.create
 
 A general probability of 0 turns doubling off everywhere. Vowels work the same way, with `vowel_lengthening_probability`.
 
+A sound with a length mark in its symbol, `ː` or `ˑ`, is never doubled, and neither is a short sound next to its own long form. With /a/ and /aː/, only /a/ is lengthened, and not in /aaː/.
+
 ### Upgrading to 0.11.0
 
 - A template's `gemination_probability` or `vowel_lengthening_probability` of 0 used to mean "not set". It now means never. Leave it out, or pass `nil`, to use the general probability.
