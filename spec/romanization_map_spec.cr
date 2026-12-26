@@ -103,4 +103,29 @@ describe WordMage::RomanizationMap do
       result.should eq("cba")
     end
   end
+
+  describe "#read_all" do
+    map = WordMage::RomanizationMap.new({"y" => "y", "t" => "t", "h" => "h", "θ" => "th", "ð" => "th", "d͡ʒ" => "j", "j" => "y", "ts" => "c"})
+
+    it "takes the longest match, from left to right" do
+      map.read_all(["th", "tth", "ht", "tsh"]).should eq([["θ"], ["t", "θ"], ["h", "t"], ["ts", "h"]])
+    end
+
+    it "accepts spellings and IPA, and prefers spellings" do
+      map.read_all(["θj", "td͡ʒ", "tj"]).should eq([["θ", "d͡ʒ"], ["t", "d͡ʒ"], ["t", "d͡ʒ"]])
+    end
+
+    it "takes the first sound of a shared spelling, preferred ones before others" do
+      map.read_all(["ty"]).should eq([["t", "y"]])
+      map.read_all(["ty", "th"], ["θ", "ð", "j"]).should eq([["t", "j"], ["θ"]])
+    end
+
+    it "keeps characters it doesn't know, and reads sounds without a mapping" do
+      map.read_all(["tx", "kʷt", ""], ["kʷ"]).should eq([["t", "x"], ["kʷ", "t"], [] of String])
+    end
+
+    it "treats composed and decomposed letters alike" do
+      WordMage::RomanizationMap.new({"ç" => "ç"}).read_all(["c\u0327"]).should eq([["ç"]])
+    end
+  end
 end

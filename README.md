@@ -31,6 +31,45 @@ vowel_gen = WordMage::GeneratorBuilder.create
 end
 ```
 
+### Custom groups and clusters
+
+A pattern can use groups of your own beside `C` and `V`. Clusters can be written as they are spelled or in IPA.
+
+```crystal
+generator = WordMage::GeneratorBuilder.create
+  .with_phonemes(["p", "t", "k", "m", "r"], ["a", "i"])
+  .with_custom_group('R', ["r"])
+  .with_syllable_templates([
+    WordMage::SyllableTemplate.new("CV"),
+    WordMage::SyllableTemplate.new("CRV", allowed_clusters: ["pr", "tr"]), # never "kr" or "mr"
+  ])
+  .with_syllable_count(WordMage::SyllableCountSpec.exact(2))
+  .build
+```
+
+- Clusters that fit the groups, sound by sound, are the only ones used. If none fit, the pattern gives any combination of its groups.
+- `CC` without custom groups takes any cluster in the list made of `C` sounds. With an empty list, or none that can be formed, it gives a single consonant. Without a list (`nil`), it combines consonants freely.
+- `allowed_clusters` is about the start of a syllable, `allowed_coda_clusters` about the end.
+
+### Doubled sounds
+
+`with_gemination_probability` sets how often consonants double. A template can scale it with its own `gemination_probability`:
+
+| Template | Chance of doubling, where possible |
+|---|---|
+| not set (`nil`) | the general probability |
+| `0` | never |
+| `0.3` | 30% of the general probability |
+
+A general probability of 0 turns doubling off everywhere. Vowels work the same way, with `vowel_lengthening_probability`.
+
+### Upgrading to 0.11.0
+
+- A template's `gemination_probability` or `vowel_lengthening_probability` of 0 used to mean "not set". It now means never. Leave it out, or pass `nil`, to use the general probability.
+- Those two properties are now `Float32?`, and `SyllableTemplate#generate` no longer takes `retry_count`.
+- Patterns with custom groups follow their cluster lists strictly. Before, other combinations slipped through.
+- A repeated custom group, such as `FFV`, gives two sounds. Before, it usually gave one.
+
 ## Development
 see [CLAUDE.md](CLAUDE.md)
 

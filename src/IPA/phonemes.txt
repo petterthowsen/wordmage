@@ -31,7 +31,7 @@ o > close-mid, back, rounded
 ɐ > near-open, central, unrounded  
 
 a > open, front, unrounded  
-ä > open, front, rounded  
+ä > open, central, unrounded  
 ɑ > open, back, unrounded  
 ɒ > open, back, rounded  
 

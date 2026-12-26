@@ -10,7 +10,7 @@ WordMage is a Crystal library for generating words for constructed languages (co
 - **Phoneme-based generation** with consonants, vowels, and positional constraints
 - **IPA phoneme system** with full phonetic classification (Phoneme, Vowel, Consonant classes)
 - **Flexible input handling** - methods accept both IPA strings and Phoneme instances
-- **Romanized clustering** - consonant clusters configured using romanized forms, not IPA
+- **Clusters** written in romanized form or IPA, compared as sounds
 - **Syllable templates** supporting patterns like CV, CVC, CCV with hiatus (vowel sequences)
 - **Multiple generation modes**: Random, Sequential, and Weighted Random
 - **Flexible syllable counts**: Exact, range, or weighted distributions
@@ -144,7 +144,6 @@ word = generator.generate  # "arek", "itopa", etc.
 ### Advanced Constraints & Phonological Features
 ```crystal
 # Generate words with complex constraints and phonological features
-# Consonant clusters configured using romanized forms (not IPA)
 generator = WordMage::GeneratorBuilder.create
   .with_phonemes(["t", "n", "k", "r", "l", "s"], ["a", "e", "i", "o"])
   .with_syllable_patterns(["CV", "CVC", "CCV"])
@@ -164,8 +163,13 @@ word = generator.generate  # "thrennorath", "thrasillath", etc.
 - **Complexity budget.** An open syllable is free, a single coda costs 1, onset and coda clusters cost `cluster_cost` and `complex_coda_cost`, and hiatus costs `hiatus_cost`. When the budget can't pay for any template, the cheapest ones are used.
 - **`starts_with` / `ends_with`.** Each vowel group in them counts as a syllable. Generated onsets and codas next to them are dropped or added so no new cluster or hiatus appears.
 - **`analysis_weight_factor`** runs from 0 (all phonemes equally likely) to 100 (only the analyzed frequencies). It also sets the strength of phoneme transitions and vowel harmony.
-- **Clusters** are picked by the weights of their phonemes. When every allowed cluster has a phoneme with weight 0, a single consonant is used.
-- **Doubling.** Analyzed gemination and lengthening patterns are ignored when the matching probability is explicitly set to 0.
+- **Clusters** are picked directly by the weights of their phonemes, never by trial and error. When every usable cluster has a phoneme with weight 0, a single consonant is used.
+  - Neighbouring consonant slots form a run. A run at the start of the pattern uses `allowed_clusters`, one at the end `allowed_coda_clusters`, one in the middle neither.
+  - A run of only `C` takes any listed cluster made of `C` sounds, **whatever its length** (`CCV` can give "spr"). None usable: a single consonant. List is `nil`: any different consonants.
+  - A run with a custom group takes the clusters of exactly its length whose sounds each belong to their slot's group. None fit: any combination, except the same sound twice in a row. `CC` inside such a run still follows the rule for `C`.
+  - A symbol without any sounds is left out of the pattern.
+- **Reading clusters** (`RomanizationMap#read_all`): left to right, longest spelling or IPA symbol first. A spelling wins over an identical IPA symbol, consonants of the phoneme set over other sounds, then the first in the map. With /d͡ʒ/ spelled "j", "dj" is /dd͡ʒ/.
+- **Doubling.** A template's `gemination_probability` and `vowel_lengthening_probability` scale the general one. `nil` means the general one as it is, 0 means never, also when analyzed words have doubles. A general value of 0 turns it off everywhere, analyzed patterns included. Each syllable remembers its template. Required prefixes and suffixes are not doubled inside; where they meet generated sounds, the nearest template decides.
 - **Vowels.** `IPA::Utils.is_vowel?` accepts long, nasal and diphthong symbols. Pass a language's own vowels to `Analyzer.new(map, vowels)` when it may use other symbols.
 
 ### IPA Phoneme System
@@ -287,7 +291,7 @@ crystal run example.cr  # Run comprehensive examples
 - **Pattern-driven**: Analysis automatically informs generation probabilities and complexity costs
 - **Constraint-aware**: Multiple constraints work together harmoniously
 - **Input-flexible**: Methods accept both IPA strings and Phoneme instances for maximum convenience
-- **Romanization-aware**: Clusters and sequences use romanized forms, not IPA symbols
+- **Romanization-aware**: Sequences use romanized forms; clusters also accept IPA
 - **Linguistically-grounded**: Gusein-Zade formula provides theoretically sound frequency distributions
 - **Chainable**: Fluent API allows composing analysis configurations with method chaining
 

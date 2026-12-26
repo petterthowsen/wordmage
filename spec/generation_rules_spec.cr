@@ -25,6 +25,24 @@ private def share(words : Array(String), & : String -> Bool) : Float64
   words.count { |w| yield w } / words.size
 end
 
+# C also has the sound of the custom group R
+private def custom_set : PhonemeSet
+  PhonemeSet.new(CONSONANTS, VOWELS).tap(&.add_custom_group('R', ["r"] of String | IPA::Phoneme))
+end
+
+private def template(pattern : String, onset : Array(String)? = nil, coda : Array(String)? = nil) : SyllableTemplate
+  SyllableTemplate.new(pattern, allowed_clusters: onset, allowed_coda_clusters: coda)
+end
+
+private def syllables(template : SyllableTemplate, set = custom_set, map : RomanizationMap? = nil, count = 1000) : Array(Array(String))
+  (1..count).map { template.generate(set, :initial, map) }
+end
+
+# Everything a pattern with one vowel at the end puts before it
+private def cluster_starts(pattern : String, clusters : Array(String)?, set = custom_set, map : RomanizationMap? = nil) : Array(String)
+  syllables(template(pattern, onset: clusters), set, map).map { |s| s[0...-1].join }.uniq!.sort!
+end
+
 describe "generation rules" do
   describe "complexity budget" do
     it "allows more complex words step by step" do
@@ -66,6 +84,152 @@ describe "generation rules" do
 
       syllable.size.should eq(4)
       %w(m n).should contain(syllable.last)
+    end
+  end
+
+  describe "clusters with custom groups" do
+    it "only gives the clusters that fit the groups" do
+      cluster_starts("CRV", %w(pr tr sp st kl)).should eq(%w(pr tr))
+      cluster_starts("CCRV", %w(str spr pr stl)).should eq(%w(spr str))
+    end
+
+    it "finds the one cluster that fits among many" do
+      many = CONSONANTS.reject("r").each_cartesian(%w(m n)).map(&.join).to_a
+      cluster_starts("CRV", many + ["br"]).should eq(%w(br))
+    end
+
+    it "allows any combination when no cluster fits" do
+      [nil, [] of String, %w(st kl), %w(str), %w(p), [""]].each do |clusters|
+        starts = cluster_starts("CRV", clusters)
+        starts.should contain("mr")
+        starts.should contain("pr")
+        starts.each(&.should(match(/\A[^aeiou]r?\z/)))
+        starts.should_not contain("rr")
+      end
+    end
+
+    it "uses the list for the end of the syllable" do
+      endings = syllables(template("CVRC", onset: %w(rp), coda: %w(rt rk))).map(&.last(2).join).uniq.sort
+      endings.should eq(%w(rk rt))
+      syllables(template("CVRC", onset: %w(rt), coda: %w(st))).map(&.last(2).join).should contain("rm")
+    end
+
+    it "handles both ends of one syllable" do
+      syllables(template("CRVRC", onset: %w(pr), coda: %w(rt))).uniq { |s| s.first(2) + s.last(2) }.map { |s| s.first(2) + s.last(2) }
+        .should eq([%w(p r r t)])
+    end
+
+    it "still gives a single consonant for CC beside a custom group without clusters" do
+      syllables(template("CCRV", onset: [] of String)).each(&.size.should(be <= 3))
+      syllables(template("CCV", onset: [] of String)).each(&.size.should(eq(2)))
+    end
+
+    it "takes sounds that are only in the custom group" do
+      set = PhonemeSet.new(%w(p t m), VOWELS)
+      set.add_custom_group('R', ["r", "ɹ"] of String | IPA::Phoneme)
+      cluster_starts("CRV", %w(pr tɹ), set).should eq(%w(pr tɹ))
+    end
+
+    it "gives both sounds of a repeated group" do
+      set = custom_set
+      set.add_custom_group('F', ["f", "s"] of String | IPA::Phoneme)
+      syllables(SyllableTemplate.new("FFV"), set).map(&.first(2).join).uniq.sort.should eq(%w(fs sf))
+    end
+
+    it "can still give a vowel from a group with vowels and consonants" do
+      set = custom_set
+      set.add_custom_group('X', ["r", "a"] of String | IPA::Phoneme)
+      cluster_starts("CXV", %w(pr), set).select(&.ends_with?("r")).should eq(%w(pr))
+      cluster_starts("CXV", %w(pr), set).should contain("ma")
+    end
+
+    it "leaves out a group without sounds" do
+      set = custom_set
+      set.add_custom_group('E', [] of String | IPA::Phoneme)
+      syllables(SyllableTemplate.new("CEV"), set).each(&.size.should(eq(2)))
+    end
+
+    it "applies weights and constraints to fitting clusters" do
+      set = custom_set
+      set.add_weight("p", 1.0_f32)
+      set.add_weight("t", 0.0_f32)
+      cluster_starts("CRV", %w(pr tr), set).should eq(%w(pr))
+      SyllableTemplate.new("CRV", ["^p"], allowed_clusters: %w(pr tr)).tap do |template|
+        syllables(template).map(&.first(2).join).uniq.should eq(%w(tr))
+      end
+    end
+
+    it "gives a single consonant when the constraints rule out every fitting cluster" do
+      syllables(SyllableTemplate.new("CRV", ["pr"], allowed_clusters: %w(pr)), count: 50).each(&.size.should(eq(2)))
+    end
+
+    it "reads clusters as spellings or IPA" do
+      map = RomanizationMap.new({"t" => "t", "h" => "h", "s" => "s", "θ" => "th", "ʃ" => "sh", "t͡ʃ" => "ch", "tʰ" => "tt", "r" => "r"})
+      set = PhonemeSet.new(map.mappings.keys, VOWELS)
+      set.add_custom_group('R', ["r"] of String | IPA::Phoneme)
+
+      {"thr" => "θr", "θr" => "θr", "shr" => "ʃr", "ʃr" => "ʃr", "chr" => "t͡ʃr", "t͡ʃr" => "t͡ʃr", "ttr" => "tʰr", "tʰr" => "tʰr"}.each do |text, sounds|
+        cluster_starts("CRV", [text], set, map).should eq([sounds])
+        cluster_starts("CCV", [text], set, map).should eq([sounds])
+      end
+    end
+  end
+
+  describe "doubling per pattern" do
+    it "never doubles with 0, whatever the general setting" do
+      words(builder(%w(CV), 3..3).with_syllable_templates([SyllableTemplate.new("CV", gemination_probability: 0.0, vowel_lengthening_probability: 0.0)])
+        .enable_gemination.enable_vowel_lengthening).each(&.should_not(match(/(.)\1/)))
+    end
+
+    it "uses the general setting when not set" do
+      template = SyllableTemplate.new("CV")
+      template.gemination_probability.should be_nil
+      template.vowel_lengthening_probability.should be_nil
+
+      words(builder(%w(CV), 3..3).enable_gemination).each(&.should(match(/([^aeiou])\1.([^aeiou])\2/)))
+      words(builder(%w(CV), 2..2).enable_vowel_lengthening).each(&.should(match(/([aeiou])\1/)))
+      words(builder(%w(CV), 3..3)).each(&.should_not(match(/(.)\1/)))
+    end
+
+    it "doubles more as the setting rises" do
+      shares = [0.0_f32, 0.2_f32, 0.5_f32, 1.0_f32].map do |own|
+        templates = [SyllableTemplate.new("CV", gemination_probability: own)]
+        share(words(builder(%w(CV), 2..2).with_syllable_templates(templates).enable_gemination, 1000)) { |w| w.matches?(/(.)\1/) }
+      end
+      shares.first.should eq(0)
+      shares.last.should eq(1)
+      shares.each_cons_pair { |low, high| high.should be > low }
+    end
+
+    it "stays off when the general setting is 0" do
+      templates = [SyllableTemplate.new("CV", gemination_probability: 1.0, vowel_lengthening_probability: 1.0)]
+      words(builder(%w(CV), 3..3).with_syllable_templates(templates).disable_gemination.disable_vowel_lengthening)
+        .each(&.should_not(match(/(.)\1/)))
+    end
+
+    it "applies each pattern's own setting, also when their shapes look alike" do
+      set = {'C' => %w(p t k), 'V' => %w(a i), 'N' => %w(m n)}.transform_values(&.map(&.as(String | IPA::Phoneme)))
+      templates = [SyllableTemplate.new("CV", gemination_probability: 0.0), SyllableTemplate.new("NV", gemination_probability: 1.0)]
+      generated = words(builder(%w(CV), 3..3).with_phonemes(set).with_syllable_templates(templates).enable_gemination)
+
+      generated.each(&.should_not(match(/([ptk])\1|[ai][mn][ai]/)))
+      generated.count(&.matches?(/(mm|nn)/)).should be > 0
+    end
+
+    it "ignores doubles in analyzed words for a pattern with 0" do
+      map = (CONSONANTS + VOWELS).to_h { |p| {p, p} }
+      analysis = Analyzer.new(RomanizationMap.new(map)).analyze(%w(katta takka patta kappa))
+      templates = [SyllableTemplate.new("CV", gemination_probability: 0.0)]
+      words(builder(%w(CV), 3..3).with_syllable_templates(templates).with_romanization(map).with_analysis(analysis).enable_gemination)
+        .each(&.should_not(match(/([ptk])\1/)))
+    end
+
+    it "keeps a required start and end as they are" do
+      b = builder(%w(CV), 4..4).starting_with_sequence("kata").ending_with_sequence("ita").enable_gemination.enable_vowel_lengthening
+      words(b).each(&.should(match(/\Akata.*ita\z/)))
+
+      never = [SyllableTemplate.new("CV", gemination_probability: 0.0)]
+      words(builder(%w(CV), 2..2).with_syllable_templates(never).starting_with_sequence("kat").enable_gemination).each(&.should_not(contain("tt")))
     end
   end
 

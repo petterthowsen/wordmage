@@ -266,15 +266,8 @@ module WordMage
 
       if count_nuclei(prefix) + count_nuclei(suffix) <= syllable_count
         MAX_ATTEMPTS.times do |attempt|
-          syllables = build_syllables(syllable_count, prefix, suffix)
-          phonemes = syllables.flatten
-
-          if template_feature?(syllables, @gemination_probability, &.gemination_probability)
-            phonemes = apply_gemination_with_templates(phonemes, syllables)
-          end
-          if template_feature?(syllables, @vowel_lengthening_probability, &.vowel_lengthening_probability)
-            phonemes = apply_vowel_lengthening_with_templates(phonemes, syllables)
-          end
+          syllables, templates = build_syllables(syllable_count, prefix, suffix)
+          phonemes = apply_doubling(syllables.flatten, doubling_templates(syllables, templates, prefix, suffix))
 
           next unless valid_word?(phonemes, syllables, starting_type)
           # Adjacent vowels can be read as one syllable or two. Prefer words where the
@@ -286,13 +279,6 @@ module WordMage
       end
 
       raise GenerationError.new(failure_message(syllable_count, starting_type))
-    end
-
-    private def template_feature?(syllables : Array(Array(String)), global : Float32, & : SyllableTemplate -> Float32) : Bool
-      global > 0.0 || syllables.any? do |syllable|
-        template = get_template_for_syllable(syllable)
-        !template.nil? && (yield template) > 0.0
-      end
     end
 
     private def valid_word?(phonemes : Array(String), syllables : Array(Array(String)), starting_type : Symbol?) : Bool
@@ -328,7 +314,10 @@ module WordMage
     # rest are generated. A prefix ending in a consonant supplies the onset of the
     # syllable after it, a suffix of only consonants replaces the last coda, and a
     # suffix starting with a vowel gets a generated onset.
-    private def build_syllables(syllable_count : Int32, prefix : Array(String), suffix : Array(String)) : Array(Array(String))
+    #
+    # Also returns the template of each syllable. A syllable from the prefix or suffix has
+    # the one next to it, or none when no template was used for the word.
+    private def build_syllables(syllable_count : Int32, prefix : Array(String), suffix : Array(String)) : {Array(Array(String)), Array(SyllableTemplate?)}
       prefix_nuclei = count_nuclei(prefix)
       suffix_nuclei = count_nuclei(suffix)
       generated_count = syllable_count - prefix_nuclei - suffix_nuclei
@@ -336,11 +325,16 @@ module WordMage
       budget = @complexity_budget.try(&.to_f32)
 
       syllables = [] of Array(String)
-      syllables << prefix if prefix_nuclei > 0
+      templates = [] of SyllableTemplate?
+      if prefix_nuclei > 0
+        syllables << prefix
+        templates << nil
+      end
 
       generated_count.times do |i|
         position = syllable_position(prefix_nuclei + i, syllable_count)
-        syllable = generate_syllable(select_template_for_budget(position, budget), position, syllables.flatten)
+        template = select_template_for_budget(position, budget)
+        syllable = generate_syllable(template, position, syllables.flatten)
 
         syllable = without_onset(syllable) if i == 0 && prefix_supplies_onset
         syllable = without_coda(syllable) if i == generated_count - 1 && suffix_nuclei == 0 && !suffix.empty?
@@ -348,27 +342,33 @@ module WordMage
         syllable = prefix + syllable if i == 0 && prefix_nuclei == 0
 
         syllables << syllable
+        templates << template
       end
 
       apply_thematic_vowel(syllables) if generated_count > 0 && suffix_nuclei == 0
 
       if suffix_nuclei > 0
+        template = templates.last?
         head = syllables.empty? ? prefix : [] of String
         needs_onset = @phoneme_set.is_vowel?(suffix.first) && !(generated_count == 0 && prefix_supplies_onset)
         if needs_onset
           position = syllable_position(syllable_count - suffix_nuclei, syllable_count)
-          syllable = generate_syllable(select_template_for_budget(position, budget), position, syllables.flatten)
+          template = select_template_for_budget(position, budget)
+          syllable = generate_syllable(template, position, syllables.flatten)
           head += onset_of(syllable)
         end
         syllables << head + suffix
+        templates << template
       elsif !suffix.empty?
         syllables[-1] += suffix
       elsif generated_count == 0 && !prefix_supplies_onset
-        syllable = generate_syllable(select_template_for_budget(:final, budget), :final, [] of String)
-        syllables[-1] += coda_of(syllable)
+        template = select_template_for_budget(:final, budget)
+        syllables[-1] += coda_of(generate_syllable(template, :final, [] of String))
+        templates[-1] = template
       end
 
-      syllables
+      nearest = templates.compact.first?
+      {syllables, templates.map { |t| t || nearest }}
     end
 
     private def syllable_position(index : Int32, syllable_count : Int32) : Symbol
@@ -419,40 +419,51 @@ module WordMage
       coda.size == syllable.size ? syllable : syllable[0, syllable.size - coda.size]
     end
 
-    # Applies gemination (consonant doubling) to phonemes based on probability.
-    #
-    # ## Parameters
-    # - `phonemes`: Array of phonemes to potentially geminate
-    #
-    # ## Returns
-    # Array of phonemes with potential gemination applied
-    private def apply_gemination(phonemes : Array(String)) : Array(String)
-      return phonemes if phonemes.size < 2
-      
-      result = [] of String
-      i = 0
-      
-      while i < phonemes.size
-        current_phoneme = phonemes[i]
-        result << current_phoneme
-        
-        # Only geminate consonants that are in valid positions for gemination
-        if i < phonemes.size - 1 && 
-           can_geminate_at_position?(phonemes, i)
-          
-          # Calculate gemination probability for this specific consonant
-          gemination_prob = calculate_gemination_probability(current_phoneme)
-          
-          if Random.rand < gemination_prob
-            # Add the geminated consonant
-            result << current_phoneme
-          end
-        end
-        
-        i += 1
-      end
-      
+    # The template that decides about doubling for each phoneme of a word. The inside of a
+    # required prefix or suffix has none, since doubling there would change what was asked for.
+    private def doubling_templates(syllables : Array(Array(String)), templates : Array(SyllableTemplate?), prefix : Array(String), suffix : Array(String)) : Array(SyllableTemplate?)
+      result = [] of SyllableTemplate?
+      syllables.each_with_index { |syllable, i| syllable.size.times { result << templates[i] } }
+      (prefix.size - 1).times { |i| result[i] = nil }
+      (suffix.size - 1).times { |i| result[-1 - i] = nil }
       result
+    end
+
+    # Doubles consonants (gemination) and vowels (lengthening) by chance
+    private def apply_doubling(phonemes : Array(String), templates : Array(SyllableTemplate?)) : Array(String)
+      result = [] of String
+      phonemes.each_with_index do |phoneme, i|
+        result << phoneme
+        next unless template = templates[i]
+
+        chance = if can_geminate_at_position?(phonemes, i)
+                   doubling_chance(phoneme, @gemination_probability, template.gemination_probability, @gemination_patterns)
+                 elsif can_lengthen_at_position?(phonemes, i)
+                   doubling_chance(phoneme, @vowel_lengthening_probability, template.vowel_lengthening_probability, @vowel_lengthening_patterns)
+                 else
+                   0.0_f32
+                 end
+        result << phoneme if Random.rand < chance
+      end
+      result
+    end
+
+    # The general probability, scaled by the template's own when it has one, plus a boost for
+    # doubles found in analyzed words. A template with 0 never doubles.
+    private def doubling_chance(phoneme : String, general : Float32, own : Float32?, patterns : Hash(String, Float32)) : Float32
+      return 0.0_f32 if (own || general) <= 0
+
+      boost = (patterns[phoneme + phoneme]? || 0.0_f32) * 2.0_f32
+      Math.min(general * (own || 1.0_f32) + boost, 1.0_f32)
+    end
+
+    # Vowels can be lengthened anywhere but at the end of the word, unless already doubled
+    private def can_lengthen_at_position?(phonemes : Array(String), position : Int32) : Bool
+      phoneme = phonemes[position]
+      position < phonemes.size - 1 &&
+        @phoneme_set.is_vowel?(phoneme) &&
+        (position == 0 || phonemes[position - 1] != phoneme) &&
+        phonemes[position + 1] != phoneme
     end
 
     # Checks if a consonant can be geminated at the given position.
@@ -485,252 +496,6 @@ module WordMage
       end
       
       true
-    end
-
-    # Calculates the gemination probability for a specific consonant
-    private def calculate_gemination_probability(consonant : String) : Float32
-      # Base probability from global setting
-      base_prob = @gemination_probability
-      
-      # If we have analysis patterns, use them to boost specific consonants
-      if !@gemination_patterns.empty?
-        # Look for patterns like "gg", "ll", "nn", etc.
-        gemination_pattern = consonant + consonant
-        pattern_frequency = @gemination_patterns[gemination_pattern]? || 0.0_f32
-        
-        # Combine base probability with pattern frequency
-        # If pattern frequency is high, boost the probability
-        enhanced_prob = base_prob + (pattern_frequency * 2.0_f32)  # Scale up pattern influence
-        
-        # Clamp to valid probability range
-        [enhanced_prob, 1.0_f32].min
-      else
-        base_prob
-      end
-    end
-
-    # Applies vowel lengthening (vowel doubling) to phonemes based on probability.
-    #
-    # ## Parameters
-    # - `phonemes`: Array of phonemes to potentially lengthen
-    #
-    # ## Returns
-    # Array of phonemes with potential vowel lengthening applied
-    private def apply_vowel_lengthening(phonemes : Array(String)) : Array(String)
-      return phonemes if phonemes.size < 1
-      
-      result = [] of String
-      i = 0
-      
-      while i < phonemes.size
-        current_phoneme = phonemes[i]
-        result << current_phoneme
-        
-        # Only lengthen vowels that aren't at the end and aren't already doubled
-        if i < phonemes.size - 1 && 
-           @phoneme_set.is_vowel?(current_phoneme) && 
-           (i == 0 || phonemes[i-1] != current_phoneme) &&  # Not already doubled
-           phonemes[i+1] != current_phoneme  # Next isn't same (avoid triple)
-          
-          # Calculate vowel lengthening probability for this specific vowel
-          lengthening_prob = calculate_vowel_lengthening_probability(current_phoneme)
-          
-          if Random.rand < lengthening_prob
-            # Add the lengthened vowel
-            result << current_phoneme
-          end
-        end
-        
-        i += 1
-      end
-      
-      result
-    end
-
-    # Calculates the vowel lengthening probability for a specific vowel
-    private def calculate_vowel_lengthening_probability(vowel : String) : Float32
-      # Base probability from global setting
-      base_prob = @vowel_lengthening_probability
-      
-      # If we have analysis patterns, use them to boost specific vowels
-      if !@vowel_lengthening_patterns.empty?
-        # Look for patterns like "aa", "ee", "oo", etc.
-        lengthening_pattern = vowel + vowel
-        pattern_frequency = @vowel_lengthening_patterns[lengthening_pattern]? || 0.0_f32
-        
-        # Combine base probability with pattern frequency
-        # If pattern frequency is high, boost the probability
-        enhanced_prob = base_prob + (pattern_frequency * 2.0_f32)  # Scale up pattern influence
-        
-        # Clamp to valid probability range
-        [enhanced_prob, 1.0_f32].min
-      else
-        base_prob
-      end
-    end
-
-    # Gets the template used for a specific syllable (simplified approach)
-    private def get_template_for_syllable(syllable : Array(String)) : SyllableTemplate?
-      # Find a template that could have generated this syllable
-      @word_spec.syllable_templates.find { |t| syllable_matches_template?(syllable, t) }
-    end
-
-    # Checks if a syllable could have been generated by a template
-    private def syllable_matches_template?(syllable : Array(String), template : SyllableTemplate) : Bool
-      # Simplified matching - check if pattern length and structure could match
-      pattern = template.pattern
-      return false if syllable.empty?
-      
-      # Count consonants and vowels in syllable
-      consonant_count = syllable.count { |p| !@phoneme_set.is_vowel?(p) }
-      vowel_count = syllable.count { |p| @phoneme_set.is_vowel?(p) }
-      
-      # Count expected consonants and vowels in pattern
-      expected_c = pattern.count('C')
-      expected_v = pattern.count('V')
-      
-      # Allow for hiatus (VV) and gemination in matching
-      consonant_count >= expected_c && vowel_count >= expected_v
-    end
-
-    # Apply gemination with template-specific probabilities
-    private def apply_gemination_with_templates(phonemes : Array(String), syllables : Array(Array(String))) : Array(String)
-      return phonemes if phonemes.size < 2
-      
-      result = [] of String
-      i = 0
-      syllable_index = 0
-      syllable_position = 0
-      while i < phonemes.size
-        current_phoneme = phonemes[i]
-        result << current_phoneme
-        
-        # Find which syllable we're in
-        current_syllable = syllables[syllable_index]? if syllable_index < syllables.size
-        
-        # Only geminate consonants that are in valid positions for gemination
-        if i < phonemes.size - 1 && 
-           can_geminate_at_position?(phonemes, i)
-          
-          # Get template-specific probability if available
-          template = current_syllable ? get_template_for_syllable(current_syllable) : nil
-          # Only use template probability if it's explicitly set (> 0), otherwise use 1.0 (pass through global)
-          template_prob = (template && template.gemination_probability > 0.0) ? template.gemination_probability : 1.0_f32
-          
-          # Multiply global probability by template probability
-          effective_prob = @gemination_probability * template_prob
-          
-          # Calculate enhanced probability for this specific consonant
-          gemination_prob = calculate_gemination_probability_with_base(current_phoneme, effective_prob)
-          
-          rand_val = Random.rand
-          if rand_val < gemination_prob
-            # Add the geminated consonant
-            result << current_phoneme
-          end
-        end
-        
-        # Update syllable tracking
-        syllable_position += 1
-        if current_syllable && syllable_position >= current_syllable.size
-          syllable_index += 1
-          syllable_position = 0
-        end
-        
-        i += 1
-      end
-      
-      result
-    end
-
-    # Apply vowel lengthening with template-specific probabilities
-    private def apply_vowel_lengthening_with_templates(phonemes : Array(String), syllables : Array(Array(String))) : Array(String)
-      return phonemes if phonemes.size < 1
-      
-      result = [] of String
-      i = 0
-      syllable_index = 0
-      syllable_position = 0
-      
-      while i < phonemes.size
-        current_phoneme = phonemes[i]
-        result << current_phoneme
-        
-        # Find which syllable we're in
-        current_syllable = syllables[syllable_index]? if syllable_index < syllables.size
-        
-        # Only lengthen vowels that aren't at the end and aren't already doubled
-        if i < phonemes.size - 1 && 
-           @phoneme_set.is_vowel?(current_phoneme) && 
-           (i == 0 || phonemes[i-1] != current_phoneme) &&  # Not already doubled
-           phonemes[i+1] != current_phoneme  # Next isn't same (avoid triple)
-          
-          # Get template-specific probability if available
-          template = current_syllable ? get_template_for_syllable(current_syllable) : nil
-          # Only use template probability if it's explicitly set (> 0), otherwise use 1.0 (pass through global)
-          template_prob = (template && template.vowel_lengthening_probability > 0.0) ? template.vowel_lengthening_probability : 1.0_f32
-          
-          # Multiply global probability by template probability
-          effective_prob = @vowel_lengthening_probability * template_prob
-          
-          # Calculate enhanced probability for this specific vowel
-          lengthening_prob = calculate_vowel_lengthening_probability_with_base(current_phoneme, effective_prob)
-          
-          if Random.rand < lengthening_prob
-            # Add the lengthened vowel
-            result << current_phoneme
-          end
-        end
-        
-        # Update syllable tracking
-        syllable_position += 1
-        if current_syllable && syllable_position >= current_syllable.size
-          syllable_index += 1
-          syllable_position = 0
-        end
-        
-        i += 1
-      end
-      
-      result
-    end
-
-    # Calculate gemination probability with custom base probability
-    private def calculate_gemination_probability_with_base(consonant : String, base_prob : Float32) : Float32
-      # If we have analysis patterns, use them to boost specific consonants
-      if !@gemination_patterns.empty?
-        # Look for patterns like "gg", "ll", "nn", etc.
-        gemination_pattern = consonant + consonant
-        pattern_frequency = @gemination_patterns[gemination_pattern]? || 0.0_f32
-        
-        # Combine base probability with pattern frequency
-        # If pattern frequency is high, boost the probability
-        enhanced_prob = base_prob + (pattern_frequency * 2.0_f32)  # Scale up pattern influence
-        
-        # Clamp to valid probability range
-        [enhanced_prob, 1.0_f32].min
-      else
-        base_prob
-      end
-    end
-
-    # Calculate vowel lengthening probability with custom base probability
-    private def calculate_vowel_lengthening_probability_with_base(vowel : String, base_prob : Float32) : Float32
-      # If we have analysis patterns, use them to boost specific vowels
-      if !@vowel_lengthening_patterns.empty?
-        # Look for patterns like "aa", "ee", "oo", etc.
-        lengthening_pattern = vowel + vowel
-        pattern_frequency = @vowel_lengthening_patterns[lengthening_pattern]? || 0.0_f32
-        
-        # Combine base probability with pattern frequency
-        # If pattern frequency is high, boost the probability
-        enhanced_prob = base_prob + (pattern_frequency * 2.0_f32)  # Scale up pattern influence
-        
-        # Clamp to valid probability range
-        [enhanced_prob, 1.0_f32].min
-      else
-        base_prob
-      end
     end
 
     # Selects a template the remaining complexity budget can pay for. When none

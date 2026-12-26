@@ -98,6 +98,11 @@ describe "IPA Integration with Custom Groups" do
     end
   end
 
+  it "has ä as an open central unrounded vowel" do
+    vowel = WordMage::IPA::Utils.find_phoneme("ä").as(WordMage::IPA::Vowel)
+    {vowel.height, vowel.backness, vowel.rounded}.should eq({WordMage::IPA::VowelHeight::FullOpen, WordMage::IPA::VowelBackness::Central, false})
+  end
+
   describe "Generator integration with IPA" do
     it "builds generator with IPA phonemes in custom groups" do
       generator = WordMage::GeneratorBuilder.create

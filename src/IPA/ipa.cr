@@ -80,7 +80,7 @@ module WordMage::IPA
         Vowel.new("æ", "æ", :NearOpen, :FullFront, rounded: false),
         Vowel.new("ɐ", "ɐ", :NearOpen, :Central, rounded: false),
         Vowel.new("a", "a", :FullOpen, :FullFront, rounded: false),
-        Vowel.new("ä", "ä", :FullOpen, :FullFront, rounded: true),
+        Vowel.new("ä", "ä", :FullOpen, :Central, rounded: false),
         Vowel.new("ɑ", "ɑ", :FullOpen, :FullBack, rounded: false),
         Vowel.new("ɒ", "ɒ", :FullOpen, :FullBack, rounded: true),
         
