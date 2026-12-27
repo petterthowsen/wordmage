@@ -98,6 +98,22 @@ WordMage::Stress.mark(sounds, syllables, [index].compact)                       
 
 A single consonant goes with the next vowel, and of several, as many as an onset allows. Doubled consonants are always split. `Stress.follow` finds a syllable of a stem again in a form made from it, for stress that stays on the stem.
 
+### Sound rules
+
+```crystal
+sounds = {"k" => "k", "t" => "t", "ʃ" => "sh", "a" => "a", "e" => "e"}              # with their spelling
+reader = WordMage::SoundRule::Reader.new(sounds, {"V" => ["a", "e"], "C" => ["k", "t", "ʃ"]})
+rules = [
+  reader.read("k", "tʃ", before: "[front vowel]"),
+  reader.read("[voiced obstruent]", "[voiceless]", before: "#"),
+  reader.read("a", "ə", stress: :unstressed),
+]
+changes = WordMage::SoundChanges.new(rules, syllabifier, reader)
+word = changes.apply(sounds_of_word, syllables, [stressed_index])                      # sounds, syllables, stressed
+```
+
+A place is a sound, a group code, or `[features]` (see `IPA::Features`), with `#` for a word edge, `.` for a syllable edge, `C*` for any number, and commas for "or". Rules apply in order, each to the whole word at once. `Reader#read` raises `SoundRule::Invalid` with a message for the user.
+
 ### Upgrading to 0.11.0
 
 - A template's `gemination_probability` or `vowel_lengthening_probability` of 0 used to mean "not set". It now means never. Leave it out, or pass `nil`, to use the general probability.

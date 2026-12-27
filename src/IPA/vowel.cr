@@ -57,21 +57,21 @@ module WordMage::IPA
 
          ## whether the vowel is open (height is FullOpen, OpenMid, or NearOpen)
          def open?
-            [VowelHeight::FullOpen, VowelHeight::OpenMid, VowelHeight::NearOpen].include?(height)
+            [VowelHeight::FullOpen, VowelHeight::OpenMid, VowelHeight::NearOpen].includes?(height)
         end
 
         ## whether the vowel is close (height is FullClose, NearClose, or CloseMid)
         def close?
-            [VowelHeight::FullClose, VowelHeight::NearClose, VowelHeight::CloseMid].include?(height)
+            [VowelHeight::FullClose, VowelHeight::NearClose, VowelHeight::CloseMid].includes?(height)
         end
 
         ## whether the vowel is front (backness is FullFront or NearFront)
         def front?
-            [VowelBackness::FullFront, VowelBackness::NearFront].include?(backness)
+            [VowelBackness::FullFront, VowelBackness::NearFront].includes?(backness)
         end
 
         def back?
-            [VowelBackness::FullBack, VowelBackness::NearBack].include?(backness)
+            [VowelBackness::FullBack, VowelBackness::NearBack].includes?(backness)
         end
 
         def central?

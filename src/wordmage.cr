@@ -13,9 +13,11 @@ require "./analyzer"
 require "./vowel_harmony"
 require "./syllabifier"
 require "./stress"
+require "./sound_rule"
+require "./sound_changes"
 require "./IPA/ipa"
 
 module WordMage
-  VERSION = "0.13.0"
+  VERSION = "0.14.0"
   Log = ::Log.for(self)
 end
