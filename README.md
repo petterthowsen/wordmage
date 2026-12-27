@@ -65,6 +65,8 @@ A general probability of 0 turns doubling off everywhere. Vowels work the same w
 
 A sound with a length mark in its symbol, `ː` or `ˑ`, is never doubled, and neither is a short sound next to its own long form. With /a/ and /aː/, only /a/ is lengthened, and not in /aaː/.
 
+With a complexity budget, a word gets only the doubled sounds that the syllables left enough budget for. They cost `with_gemination_cost` and `with_vowel_lengthening_cost`, and every further one in the word costs twice as much as the one before, or as `with_doubling_escalation` says.
+
 ### Vowel harmony between groups
 
 ```crystal
@@ -113,6 +115,10 @@ word = changes.apply(sounds_of_word, syllables, [stressed_index])               
 ```
 
 A place is a sound, a group code, or `[features]` (see `IPA::Features`), with `#` for a word edge, `.` for a syllable edge, `C*` for any number, and commas for "or". Rules apply in order, each to the whole word at once. `Reader#read` raises `SoundRule::Invalid` with a message for the user.
+
+### Upgrading to 0.15.0
+
+- Doubled sounds and repeated hiatus now count against the complexity budget. Before, their costs were ignored, so words with a budget have fewer of them. Without a budget, nothing changes.
 
 ### Upgrading to 0.11.0
 

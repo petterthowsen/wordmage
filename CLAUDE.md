@@ -30,7 +30,7 @@ WordMage is a Crystal library for generating words for constructed languages (co
 - **Contextual generation** - Phoneme selection based on neighboring phoneme frequencies
 - **Word-initial patterns** - Special handling for word-initial phoneme selection using positional frequencies
 - **Pattern-based probabilities** - Analysis-driven gemination and vowel lengthening probabilities
-- **Complexity budgeting** - Gemination adds 3 complexity points to prevent overuse
+- **Complexity budgeting** - Clusters, codas, hiatus and doubled sounds cost points, so words don't get too complex
 - **Automatic detection** - Analyzer detects all phonological patterns in existing words
 - **Statistical analysis** - Comprehensive frequency analysis of phonological features
 
@@ -160,7 +160,7 @@ word = generator.generate  # "thrennorath", "thrasillath", etc.
 
 ### Generation Rules
 - **A word always meets its settings.** After `Generator::MAX_ATTEMPTS` failed candidates, `generate` raises `WordMage::GenerationError`. Callers that let users pick settings must rescue it.
-- **Complexity budget.** An open syllable is free, a single coda costs 1, onset and coda clusters cost `cluster_cost` and `complex_coda_cost`, and hiatus costs `hiatus_cost`. When the budget can't pay for any template, the cheapest ones are used.
+- **Complexity budget.** An open syllable is free, a single coda costs 1, onset and coda clusters cost `cluster_cost` and `complex_coda_cost`, and hiatus costs `hiatus_cost`, more for each further one. Doubled sounds are added last and only with what is left, more expensive for each further one. When the budget can't pay for any template, the cheapest ones are used.
 - **`starts_with` / `ends_with`.** Each vowel group in them counts as a syllable. Generated onsets and codas next to them are dropped or added so no new cluster or hiatus appears.
 - **`analysis_weight_factor`** runs from 0 (all phonemes equally likely) to 100 (only the analyzed frequencies). It also sets the strength of phoneme transitions and vowel harmony.
 - **Clusters** are picked directly by the weights of their phonemes, never by trial and error. When every usable cluster has a phoneme with weight 0, a single consonant is used.

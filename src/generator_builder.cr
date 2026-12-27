@@ -31,6 +31,7 @@ module WordMage
     @max_words : Int32?
     @complexity_budget : Int32?
     @hiatus_escalation_factor : Float32?
+    @doubling_escalation_factor : Float32?
     @vowel_harmony : VowelHarmony?
     @thematic_vowel : String?
     @starts_with : String?
@@ -342,6 +343,19 @@ module WordMage
     # 1st hiatus: 2 points, 2nd: 2×factor points, 3rd: 2×factor² points
     def with_hiatus_escalation(factor : Float32)
       @hiatus_escalation_factor = factor
+      self
+    end
+
+    # Sets how much more every further doubled sound in a word costs, consonants and vowels
+    # together. Only matters with a complexity budget.
+    #
+    # ## Parameters
+    # - `factor`: 1.0 makes all of them cost the same (default: 2.0)
+    #
+    # ## Returns
+    # Self for method chaining
+    def with_doubling_escalation(factor : Float32)
+      @doubling_escalation_factor = factor
       self
     end
 
@@ -875,7 +889,8 @@ module WordMage
         hiatus_cost: @hiatus_cost || 2.0_f32,
         complex_coda_cost: @complex_coda_cost || 2.0_f32,
         gemination_cost: @gemination_cost || 3.0_f32,
-        vowel_lengthening_cost: @vowel_lengthening_cost || 1.0_f32
+        vowel_lengthening_cost: @vowel_lengthening_cost || 1.0_f32,
+        doubling_escalation_factor: @doubling_escalation_factor || 2.0_f32
       )
     end
 

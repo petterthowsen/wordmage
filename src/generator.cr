@@ -50,6 +50,7 @@ module WordMage
     property max_words : Int32
     property complexity_budget : Int32?
     property hiatus_escalation_factor : Float32 = 1.0
+    property doubling_escalation_factor : Float32 = 2.0
     property vowel_harmony : VowelHarmony?
     property gemination_probability : Float32 = 0.0
     property vowel_lengthening_probability : Float32 = 0.0
@@ -91,7 +92,8 @@ module WordMage
     # - `complex_coda_cost`: Cost per complex coda (default: 2.0)
     # - `gemination_cost`: Cost per gemination (default: 3.0)
     # - `vowel_lengthening_cost`: Cost per vowel lengthening (default: 1.0)
-    def initialize(@phoneme_set : PhonemeSet, @word_spec : WordSpec, @romanizer : RomanizationMap, @mode : GenerationMode, @max_words : Int32 = 1000, @complexity_budget : Int32? = nil, @hiatus_escalation_factor : Float32 = 1.5_f32, @vowel_harmony : VowelHarmony? = nil, @gemination_probability : Float32 = 0.0_f32, @vowel_lengthening_probability : Float32 = 0.0_f32, @phoneme_transitions : Hash(String, Hash(String, Float32)) = Hash(String, Hash(String, Float32)).new, @transition_weight_factor : Float32 = 1.0_f32, @positional_frequencies : Hash(String, Hash(String, Float32)) = Hash(String, Hash(String, Float32)).new, @gemination_patterns : Hash(String, Float32) = Hash(String, Float32).new, @vowel_lengthening_patterns : Hash(String, Float32) = Hash(String, Float32).new, @cluster_cost : Float32 = 3.0_f32, @hiatus_cost : Float32 = 2.0_f32, @complex_coda_cost : Float32 = 2.0_f32, @gemination_cost : Float32 = 3.0_f32, @vowel_lengthening_cost : Float32 = 1.0_f32)
+    # - `doubling_escalation_factor`: Multiplier for the cost of doubled sounds as more appear (default: 2.0)
+    def initialize(@phoneme_set : PhonemeSet, @word_spec : WordSpec, @romanizer : RomanizationMap, @mode : GenerationMode, @max_words : Int32 = 1000, @complexity_budget : Int32? = nil, @hiatus_escalation_factor : Float32 = 1.5_f32, @vowel_harmony : VowelHarmony? = nil, @gemination_probability : Float32 = 0.0_f32, @vowel_lengthening_probability : Float32 = 0.0_f32, @phoneme_transitions : Hash(String, Hash(String, Float32)) = Hash(String, Hash(String, Float32)).new, @transition_weight_factor : Float32 = 1.0_f32, @positional_frequencies : Hash(String, Hash(String, Float32)) = Hash(String, Hash(String, Float32)).new, @gemination_patterns : Hash(String, Float32) = Hash(String, Float32).new, @vowel_lengthening_patterns : Hash(String, Float32) = Hash(String, Float32).new, @cluster_cost : Float32 = 3.0_f32, @hiatus_cost : Float32 = 2.0_f32, @complex_coda_cost : Float32 = 2.0_f32, @gemination_cost : Float32 = 3.0_f32, @vowel_lengthening_cost : Float32 = 1.0_f32, @doubling_escalation_factor : Float32 = 2.0_f32)
       @sequential_state = nil
     end
 
@@ -269,8 +271,8 @@ module WordMage
 
       if count_nuclei(prefix) + count_nuclei(suffix) <= syllable_count
         MAX_ATTEMPTS.times do |attempt|
-          syllables, templates = build_syllables(syllable_count, prefix, suffix)
-          phonemes = apply_doubling(syllables.flatten, doubling_templates(syllables, templates, prefix, suffix))
+          syllables, templates, budget = build_syllables(syllable_count, prefix, suffix)
+          phonemes = apply_doubling(syllables.flatten, doubling_templates(syllables, templates, prefix, suffix), budget)
 
           next unless valid_word?(phonemes, syllables, starting_type)
           # Adjacent vowels can be read as one syllable or two. Prefer words where the
@@ -320,13 +322,15 @@ module WordMage
     # suffix starting with a vowel gets a generated onset.
     #
     # Also returns the template of each syllable. A syllable from the prefix or suffix has
-    # the one next to it, or none when no template was used for the word.
-    private def build_syllables(syllable_count : Int32, prefix : Array(String), suffix : Array(String)) : {Array(Array(String)), Array(SyllableTemplate?)}
+    # the one next to it, or none when no template was used for the word. The last value is
+    # the complexity budget that is left, or nil without one.
+    private def build_syllables(syllable_count : Int32, prefix : Array(String), suffix : Array(String)) : {Array(Array(String)), Array(SyllableTemplate?), Float32?}
       prefix_nuclei = count_nuclei(prefix)
       suffix_nuclei = count_nuclei(suffix)
       generated_count = syllable_count - prefix_nuclei - suffix_nuclei
       prefix_supplies_onset = !prefix.empty? && !@phoneme_set.is_vowel?(prefix.last)
       budget = @complexity_budget.try(&.to_f32)
+      hiatuses = 0
 
       syllables = [] of Array(String)
       templates = [] of SyllableTemplate?
@@ -342,7 +346,8 @@ module WordMage
 
         syllable = without_onset(syllable) if i == 0 && prefix_supplies_onset
         syllable = without_coda(syllable) if i == generated_count - 1 && suffix_nuclei == 0 && !suffix.empty?
-        budget = Math.max(0.0_f32, budget - syllable_cost(syllable)) if budget
+        budget = Math.max(0.0_f32, budget - syllable_cost(syllable, hiatuses)) if budget
+        hiatuses += count_hiatus(syllable)
         syllable = prefix + syllable if i == 0 && prefix_nuclei == 0
 
         syllables << syllable
@@ -372,7 +377,7 @@ module WordMage
       end
 
       nearest = templates.compact.first?
-      {syllables, templates.map { |t| t || nearest }}
+      {syllables, templates.map { |t| t || nearest }, budget}
     end
 
     private def syllable_position(index : Int32, syllable_count : Int32) : Symbol
@@ -433,23 +438,36 @@ module WordMage
       result
     end
 
-    # Doubles consonants (gemination) and vowels (lengthening) by chance
-    private def apply_doubling(phonemes : Array(String), templates : Array(SyllableTemplate?)) : Array(String)
-      result = [] of String
+    # Doubles consonants (gemination) and vowels (lengthening) by chance, as far as the
+    # complexity budget allows. Every further double in a word costs more.
+    private def apply_doubling(phonemes : Array(String), templates : Array(SyllableTemplate?), budget : Float32?) : Array(String)
+      costs = {} of Int32 => Float32
       phonemes.each_with_index do |phoneme, i|
-        result << phoneme
         next unless template = templates[i]
 
-        chance = if can_geminate_at_position?(phonemes, i)
-                   doubling_chance(phoneme, @gemination_probability, template.gemination_probability, @gemination_patterns)
-                 elsif can_lengthen_at_position?(phonemes, i)
-                   doubling_chance(phoneme, @vowel_lengthening_probability, template.vowel_lengthening_probability, @vowel_lengthening_patterns)
-                 else
-                   0.0_f32
-                 end
-        result << phoneme if Random.rand < chance
+        if can_geminate_at_position?(phonemes, i)
+          chance = doubling_chance(phoneme, @gemination_probability, template.gemination_probability, @gemination_patterns)
+          costs[i] = @gemination_cost if Random.rand < chance
+        elsif can_lengthen_at_position?(phonemes, i)
+          chance = doubling_chance(phoneme, @vowel_lengthening_probability, template.vowel_lengthening_probability, @vowel_lengthening_patterns)
+          costs[i] = @vowel_lengthening_cost if Random.rand < chance
+        end
       end
-      result
+
+      doubled = budget ? affordable_doubles(costs, budget) : costs.keys
+      phonemes.each_with_index.flat_map { |phoneme, i| doubled.includes?(i) ? [phoneme, phoneme] : [phoneme] }.to_a
+    end
+
+    # Picks in random order, so the start of the word has no advantage
+    private def affordable_doubles(costs : Hash(Int32, Float32), budget : Float32) : Array(Int32)
+      picked = [] of Int32
+      costs.keys.shuffle.each do |i|
+        cost = costs[i] * @doubling_escalation_factor ** picked.size
+        next if cost > budget
+        budget -= cost
+        picked << i
+      end
+      picked
     end
 
     # The general probability, scaled by the template's own when it has one, plus a boost for
@@ -546,10 +564,16 @@ module WordMage
       complexity_cost(template.pattern.chars.map { |symbol| symbol == 'V' || @phoneme_set.is_vowel_like_group?(symbol) })
     end
 
-    # Complexity of a generated syllable, including any hiatus
-    private def syllable_cost(syllable : Array(String)) : Float32
-      vowels = syllable.map { |p| @phoneme_set.is_vowel?(p) }
-      complexity_cost(vowels) + vowels.each_cons_pair.count { |a, b| a && b } * @hiatus_cost
+    # Complexity of a generated syllable, including any hiatus. Each one costs more than the
+    # ones before it, of which the word already has `hiatuses`.
+    private def syllable_cost(syllable : Array(String), hiatuses : Int32) : Float32
+      cost = complexity_cost(syllable.map { |p| @phoneme_set.is_vowel?(p) })
+      count_hiatus(syllable).times { |i| cost += @hiatus_cost * @hiatus_escalation_factor ** (hiatuses + i) }
+      cost
+    end
+
+    private def count_hiatus(syllable : Array(String)) : Int32
+      syllable.each_cons_pair.count { |a, b| @phoneme_set.is_vowel?(a) && @phoneme_set.is_vowel?(b) }
     end
 
     # Costs of an onset cluster, a coda cluster and a single closing consonant.

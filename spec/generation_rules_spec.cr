@@ -63,6 +63,38 @@ describe "generation rules" do
         shape(word).should eq("CVCCVC")
       end
     end
+
+    it "pays for doubled sounds with what the syllables leave" do
+      doubles = ->(budget : Int32?, escalation : Float32, pattern : String) do
+        b = builder([pattern], 4..4).enable_gemination.enable_vowel_lengthening
+          .with_gemination_cost(3).with_vowel_lengthening_cost(3).with_doubling_escalation(escalation)
+        b = b.with_complexity_budget(budget) if budget
+        words(b, 100).map(&.scan(/(.)\1/).size).uniq!.sort!
+      end
+
+      doubles.call(2, 2.0_f32, "CV").should eq([0])
+      doubles.call(3, 2.0_f32, "CV").should eq([1])
+      doubles.call(8, 2.0_f32, "CV").should eq([1]) # The second costs 6
+      doubles.call(9, 2.0_f32, "CV").should eq([2])
+      doubles.call(9, 1.0_f32, "CV").should eq([3])
+      doubles.call(6, 2.0_f32, "CVC").should eq([0]) # Four codas cost 4
+      doubles.call(nil, 2.0_f32, "CV").should eq([6]) # Every consonant but the first, every vowel but the last
+    end
+
+    it "doubles sounds anywhere in the word when the budget is for one" do
+      generated = words(builder(%w(CV), 3..3).enable_gemination.with_complexity_budget(3), 400)
+      share(generated, &.matches?(/\A..(.)\1/)).should be_close(0.5, 0.12)
+    end
+
+    it "makes each further hiatus cost more" do
+      # Three hiatuses cost 3 or 1 + 2 + 4, which leaves enough for a doubled consonant or not
+      {1.0_f32 => true, 2.0_f32 => false}.each do |escalation, doubled|
+        templates = [SyllableTemplate.new("CV", hiatus_probability: 1.0)]
+        b = builder(%w(CV), 3..3).with_syllable_templates(templates).enable_gemination
+          .with_hiatus_cost(1).with_gemination_cost(3).with_hiatus_escalation(escalation).with_complexity_budget(6)
+        words(b, 100).each { |word| word.matches?(/([^aeiou])\1/).should eq(doubled) }
+      end
+    end
   end
 
   describe "clusters" do
