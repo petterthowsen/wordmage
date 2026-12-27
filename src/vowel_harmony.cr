@@ -33,6 +33,45 @@ module WordMage
     # Default preference for vowels not in rules
     property default_preference : Float32
 
+    # Vowels that go together, when made with `from_groups`. The others are neutral: they go
+    # with every group, and harmony looks past them.
+    getter groups : Array(Array(String)) = [] of Array(String)
+
+    # Harmony between groups of vowels, such as front and back ones. A vowel in several groups
+    # is neutral. With a strength of 1, no word mixes the groups.
+    #
+    # ## Example
+    # ```crystal
+    # VowelHarmony.from_groups([["y", "ø"], ["u", "o"]]) # "i" and "e" go with both
+    # ```
+    def self.from_groups(groups : Array(Array(String)), strength : Float32 = 1.0_f32) : VowelHarmony
+      members = groups.flat_map(&.uniq).tally
+      groups = groups.map { |group| group.uniq.select { |vowel| members[vowel] == 1 } }.reject(&.empty?)
+      rules = {} of String => Hash(String, Float32)
+      groups.each do |group|
+        group.each do |vowel|
+          rules[vowel] = groups.flatten.to_h { |other| {other, group.includes?(other) ? 1.0_f32 : 0.0_f32} }
+        end
+      end
+      harmony = new(rules, strength)
+      harmony.groups = groups
+      harmony
+    end
+
+    protected setter groups
+
+    # The vowel that decides which ones may follow: the last one, not counting neutral vowels
+    # if there are groups.
+    def deciding_vowel(vowels : Array(String)) : String?
+      return vowels.last? if @groups.empty?
+      vowels.reverse.find { |vowel| @groups.any?(&.includes?(vowel)) }
+    end
+
+    # Whether a word with these sounds breaks a harmony that allows no exceptions
+    def broken_by?(phonemes : Array(String)) : Bool
+      @strength >= 1.0_f32 && @groups.count { |group| phonemes.any? { |phoneme| group.includes?(phoneme) } } > 1
+    end
+
     # Creates a new VowelHarmony configuration.
     #
     # ## Parameters

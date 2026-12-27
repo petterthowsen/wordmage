@@ -1,6 +1,7 @@
 require "log"
 require "./phoneme_set"
 require "./syllable_template"
+require "./forbidden_sequence"
 require "./word_spec"
 require "./romanization_map"
 require "./generator"
@@ -13,6 +14,6 @@ require "./vowel_harmony"
 require "./IPA/ipa"
 
 module WordMage
-  VERSION = "0.11.1"
+  VERSION = "0.12.0"
   Log = ::Log.for(self)
 end

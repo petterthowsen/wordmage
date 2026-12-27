@@ -53,6 +53,12 @@ module WordMage
     def initialize(@pattern : String, @constraints : Array(String) = [] of String, @hiatus_probability : Float32 = 0.0_f32, @gemination_probability : Float32? = nil, @vowel_lengthening_probability : Float32? = nil, @position_weights : Hash(Symbol, Float32) = Hash(Symbol, Float32).new, @allowed_clusters : Array(String)? = nil, @allowed_coda_clusters : Array(String)? = nil, @probability : Float32 = 1.0_f32)
     end
 
+    # How likely the template is at a position, or nil if it doesn't say. The syllable of a
+    # one-syllable word is `:single`, and counts as `:initial` for templates without a weight for it.
+    def weight_at(position : Symbol) : Float32?
+      @position_weights[position]? || (@position_weights[:initial]? if position == :single)
+    end
+
     # Generates a syllable using this template.
     #
     # ## Parameters

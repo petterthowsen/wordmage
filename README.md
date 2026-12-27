@@ -65,6 +65,27 @@ A general probability of 0 turns doubling off everywhere. Vowels work the same w
 
 A sound with a length mark in its symbol, `ː` or `ˑ`, is never doubled, and neither is a short sound next to its own long form. With /a/ and /aː/, only /a/ is lengthened, and not in /aaː/.
 
+### Vowel harmony between groups
+
+```crystal
+builder.with_vowel_harmony(WordMage::VowelHarmony.from_groups([["y", "ø"], ["u", "o"]], strength: 1.0_f32))
+```
+
+Vowels outside the groups, or in several, are neutral: they go with every group, and harmony looks past them. With a strength of 1, no word mixes the groups. A lower strength makes it less likely.
+
+### Forbidden sequences
+
+```crystal
+builder.with_forbidden_sequences([
+  WordMage::ForbiddenSequence.new([["s"], ["r", "l"]]),       # neither "sr" nor "sl", also across syllables
+  WordMage::ForbiddenSequence.new([["ŋ"]], at_start: true),   # no word starts with "ŋ"
+])
+```
+
+### Where a pattern is used
+
+`position_weights` of a template can have `:initial`, `:medial`, `:final` and `:single`, for the syllable of a one-syllable word. Without `:single`, that syllable counts as `:initial`. A weight of 0 means never. If no template is left for a position, `GenerationError` is raised.
+
 ### Upgrading to 0.11.0
 
 - A template's `gemination_probability` or `vowel_lengthening_probability` of 0 used to mean "not set". It now means never. Leave it out, or pass `nil`, to use the general probability.

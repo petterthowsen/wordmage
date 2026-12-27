@@ -236,7 +236,7 @@ module WordMage
       end
 
       # Scale vowels by how well they harmonise with the last vowel
-      last_vowel = previous.reverse.find { |p| @phoneme_set.is_vowel?(p) }
+      last_vowel = harmony.try(&.deciding_vowel(previous.select { |p| @phoneme_set.is_vowel?(p) }))
       if harmony && last_vowel
         phonemes = @phoneme_set.vowels.to_a + @phoneme_set.custom_groups.values.flat_map(&.to_a)
         phonemes.uniq.each do |phoneme|
@@ -287,6 +287,7 @@ module WordMage
     private def valid_word?(phonemes : Array(String), syllables : Array(Array(String)), starting_type : Symbol?) : Bool
       @word_spec.validate_word(phonemes, @romanizer, @phoneme_set) &&
         matches_starting_type_override?(phonemes, starting_type) &&
+        !@vowel_harmony.try(&.broken_by?(phonemes)) &&
         !has_syllable_boundary_gemination?(syllables) &&
         !has_excessive_vowel_sequences?(phonemes) &&
         (@vowel_lengthening_probability > 0.0 || !has_vowel_gemination?(phonemes))
@@ -336,7 +337,7 @@ module WordMage
 
       generated_count.times do |i|
         position = syllable_position(prefix_nuclei + i, syllable_count)
-        template = select_template_for_budget(position, budget)
+        template = select_template_for_budget(syllable_count == 1 ? :single : position, budget)
         syllable = generate_syllable(template, position, syllables.flatten)
 
         syllable = without_onset(syllable) if i == 0 && prefix_supplies_onset
@@ -356,7 +357,7 @@ module WordMage
         needs_onset = @phoneme_set.is_vowel?(suffix.first) && !(generated_count == 0 && prefix_supplies_onset)
         if needs_onset
           position = syllable_position(syllable_count - suffix_nuclei, syllable_count)
-          template = select_template_for_budget(position, budget)
+          template = select_template_for_budget(syllable_count == 1 ? :single : position, budget)
           syllable = generate_syllable(template, position, syllables.flatten)
           head += onset_of(syllable)
         end
@@ -365,7 +366,7 @@ module WordMage
       elsif !suffix.empty?
         syllables[-1] += suffix
       elsif generated_count == 0 && !prefix_supplies_onset
-        template = select_template_for_budget(:final, budget)
+        template = select_template_for_budget(syllable_count == 1 ? :single : :final, budget)
         syllables[-1] += coda_of(generate_syllable(template, :final, [] of String))
         templates[-1] = template
       end
@@ -518,17 +519,20 @@ module WordMage
 
     # Selects a template the remaining complexity budget can pay for. When none
     # fits, the cheapest ones are used, so a word never leaves the language's patterns.
+    # Raises GenerationError when no template may be used at the position.
     private def select_template_for_budget(position : Symbol, budget : Float32?) : SyllableTemplate
       return @word_spec.select_template(position) unless budget
 
-      weighted = @word_spec.syllable_templates.select(&.position_weights.has_key?(position))
+      weighted = @word_spec.syllable_templates.select(&.weight_at(position))
       templates = weighted.empty? ? @word_spec.syllable_templates : weighted
+      templates = templates.reject { |t| t.probability <= 0 || t.weight_at(position) == 0 }
+      raise GenerationError.new("No syllable pattern can be used for a #{position} syllable") if templates.empty?
 
       costs = templates.map { |t| {t, template_cost(t)} }
       limit = Math.max(budget, costs.min_of(&.last))
       affordable = costs.select { |_, cost| cost <= limit }.map(&.first)
 
-      weights = affordable.map { |t| t.probability * (t.position_weights[position]? || 1.0_f32) }
+      weights = affordable.map { |t| t.probability * (t.weight_at(position) || 1.0_f32) }
       target = Random.rand * weights.sum
       affordable.each_with_index do |template, i|
         target -= weights[i]

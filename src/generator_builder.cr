@@ -25,6 +25,7 @@ module WordMage
     @syllable_count : SyllableCountSpec?
     @starting_type : Symbol?
     @constraints : Array(String)?
+    @forbidden_sequences = [] of ForbiddenSequence
     @romanizer : RomanizationMap?
     @mode : GenerationMode?
     @max_words : Int32?
@@ -109,6 +110,21 @@ module WordMage
       phoneme_set = @phoneme_set.not_nil!
       weights.each do |phoneme, weight|
         phoneme_set.add_weight(phoneme, weight)
+      end
+      self
+    end
+
+    # Multiplies the weights that are set so far, so sounds become more or less common than they
+    # would be. Sounds without a weight get 1 first, and sounds that aren't listed keep theirs.
+    #
+    # ## Note
+    # Must be called after `with_phonemes`, and after `with_analysis` to adjust what it sets
+    def scale_weights(factors : Hash(String, Float32))
+      phoneme_set = @phoneme_set.not_nil!
+      weights = phoneme_set.symbol_weights
+      phonemes = phoneme_set.consonants.to_a + phoneme_set.vowels.to_a + phoneme_set.custom_groups.values.flat_map(&.to_a)
+      phonemes.uniq(&.symbol).each do |phoneme|
+        phoneme_set.add_weight(phoneme, (weights[phoneme.symbol]? || 1.0_f32) * (factors[phoneme.symbol]? || 1.0_f32))
       end
       self
     end
@@ -236,6 +252,17 @@ module WordMage
     # ```
     def with_constraints(patterns : Array(String))
       @constraints = patterns
+      self
+    end
+
+    # Sequences of sounds that no word may have, also across syllables.
+    #
+    # ## Example
+    # ```crystal
+    # .with_forbidden_sequences([ForbiddenSequence.new([["s"], ["r"]])]) # never "sr"
+    # ```
+    def with_forbidden_sequences(sequences : Array(ForbiddenSequence))
+      @forbidden_sequences = sequences
       self
     end
 
@@ -826,6 +853,7 @@ module WordMage
         starts_with: @starts_with,
         ends_with: @ends_with
       )
+      word_spec.forbidden_sequences = @forbidden_sequences
 
       Generator.new(
         phoneme_set: @phoneme_set.not_nil!,

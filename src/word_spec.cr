@@ -105,6 +105,9 @@ module WordMage
     property template_cluster_cost_factor : Float32 = 1.0_f32
     property template_coda_cost_factor : Float32 = 1.0_f32
 
+    # Sequences of sounds that no word may have
+    property forbidden_sequences : Array(ForbiddenSequence) = [] of ForbiddenSequence
+
     # Creates a new WordSpec.
     #
     # ## Parameters
@@ -139,8 +142,11 @@ module WordMage
     # A syllable template, respecting probability, position weights, and costs
     def select_template(position : Symbol, cluster_cost : Float32 = 0.0_f32, coda_cost : Float32 = 0.0_f32) : SyllableTemplate
       # Filter templates that have position weights for this position
-      position_weighted_templates = @syllable_templates.select { |t| t.position_weights.has_key?(position) }
+      position_weighted_templates = @syllable_templates.select(&.weight_at(position))
       templates_to_use = position_weighted_templates.empty? ? @syllable_templates : position_weighted_templates
+      if templates_to_use.none? { |t| t.probability > 0 && t.weight_at(position) != 0 }
+        raise GenerationError.new("No syllable pattern can be used for a #{position} syllable")
+      end
       
       # Apply cost-aware selection if costs are provided
       if cluster_cost > 0.0 || coda_cost > 0.0
@@ -153,12 +159,12 @@ module WordMage
         weighted_sample_by_probability(@syllable_templates)
       else
         # Use combined weight: template probability * position weight
-        total_weight = position_weighted_templates.sum { |t| t.probability * t.position_weights[position] }
+        total_weight = position_weighted_templates.sum { |t| t.probability * t.weight_at(position).not_nil! }
         target = Random.rand * total_weight
         current_weight = 0.0_f32
 
         position_weighted_templates.each do |template|
-          current_weight += template.probability * template.position_weights[position]
+          current_weight += template.probability * template.weight_at(position).not_nil!
           return template if current_weight >= target
         end
 
@@ -179,7 +185,7 @@ module WordMage
     private def cost_aware_template_selection(templates : Array(SyllableTemplate), position : Symbol, cluster_cost : Float32, coda_cost : Float32) : SyllableTemplate
       # Calculate adjusted weights based on costs
       adjusted_weights = templates.map do |template|
-        base_weight = position ? (template.probability * (template.position_weights[position]? || 1.0_f32)) : template.probability
+        base_weight = position ? (template.probability * (template.weight_at(position) || 1.0_f32)) : template.probability
         
         # Apply cluster costs if template allows clusters or contains CC in pattern
         cluster_penalty = 1.0_f32
@@ -239,6 +245,7 @@ module WordMage
     def validate_word(phonemes : Array(String), romanizer : RomanizationMap? = nil, phoneme_set : PhonemeSet? = nil) : Bool
       sequence = phonemes.join
       return false unless @word_constraints.none? { |pattern| sequence.matches?(Regex.new(pattern)) }
+      return false if @forbidden_sequences.any?(&.in?(phonemes))
       
       # Check thematic vowel constraint
       if thematic = @thematic_vowel
