@@ -86,6 +86,18 @@ builder.with_forbidden_sequences([
 
 `position_weights` of a template can have `:initial`, `:medial`, `:final` and `:single`, for the syllable of a one-syllable word. Without `:single`, that syllable counts as `:initial`. A weight of 0 means never. If no template is left for a position, `GenerationError` is raised.
 
+### Syllables and stress
+
+```crystal
+syllabifier = WordMage::Syllabifier.new(vowels, consonants, onsets: [[["t"], ["r"]]])  # "tr" can start a syllable
+sounds = %w(k a p a t r a)
+syllables = syllabifier.split(sounds)                                                  # ka.pa.tra
+index = WordMage::Stress.new(:second_to_last).syllable(syllables.size)
+WordMage::Stress.mark(sounds, syllables, [index].compact)                              # "kaˈpatra"
+```
+
+A single consonant goes with the next vowel, and of several, as many as an onset allows. Doubled consonants are always split. `Stress.follow` finds a syllable of a stem again in a form made from it, for stress that stays on the stem.
+
 ### Upgrading to 0.11.0
 
 - A template's `gemination_probability` or `vowel_lengthening_probability` of 0 used to mean "not set". It now means never. Leave it out, or pass `nil`, to use the general probability.
